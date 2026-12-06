@@ -21,7 +21,7 @@ hos andre uten vedlikehold. **Robusthet og enkelhet går foran nye funksjoner.**
 - `wm_strings_no.h` må også ligge i `libraries/WiFiManager/` (`build_opt.h` peker på den).
 
 ## Publisere ny versjon (OTA)
-1. Øk `#define FW_VERSION` i `paulsens_vaermelding.ino` (nå: 3).
+1. Øk `#define FW_VERSION` i `paulsens_vaermelding.ino` (nå: 4).
 2. `.\publiser.ps1 "Hva er nytt"`. Skriptet kompilerer, committer, pusher og lager GitHub-release `vN`
    med `firmware.bin` + `version.txt`.
 Enhetene sjekker `https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/version.txt`

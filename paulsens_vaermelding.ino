@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 3
+#define FW_VERSION 4
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -2089,7 +2089,7 @@ void create_settings_window() {
 
   // Om natten: vanlig lys / dimmet / skjerm av
   lv_obj_t *lbl_night = make_label(cont, FONT_12, CP_TEXT, TXT_NIGHT_MODE);
-  lv_obj_align(lbl_night, LV_ALIGN_TOP_LEFT, 0, 40);
+  lv_obj_align(lbl_night, LV_ALIGN_TOP_LEFT, 0, 34);
   night_level_dd = lv_dropdown_create(cont);
   lv_dropdown_set_options_static(night_level_dd, TXT_NIGHT_OPTIONS);
   lv_dropdown_set_selected(night_level_dd, night_level);
@@ -2097,11 +2097,11 @@ void create_settings_window() {
   lv_obj_set_style_pad_ver(night_level_dd, 4, 0);
   lv_obj_set_style_text_font(night_level_dd, FONT_12, 0);
   lv_obj_set_style_text_font(lv_dropdown_get_list(night_level_dd), FONT_12, 0);
-  lv_obj_align(night_level_dd, LV_ALIGN_TOP_RIGHT, 0, 34);
+  lv_obj_align(night_level_dd, LV_ALIGN_TOP_RIGHT, 0, 28);
   lv_obj_add_event_cb(night_level_dd, settings_event_handler, LV_EVENT_VALUE_CHANGED, NULL);
 
   lv_obj_t *lbl_from = make_label(cont, FONT_12, CP_TEXT, TXT_NIGHT_FROM);
-  lv_obj_align(lbl_from, LV_ALIGN_TOP_LEFT, 0, 74);
+  lv_obj_align(lbl_from, LV_ALIGN_TOP_LEFT, 0, 66);
   night_start_dd = make_hour_dropdown(cont, night_start_hour);
   lv_obj_align_to(night_start_dd, lbl_from, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
   lv_obj_t *lbl_to = make_label(cont, FONT_12, CP_TEXT, TXT_NIGHT_TO);
@@ -2111,7 +2111,7 @@ void create_settings_window() {
 
   // Tema: mørk / lys / auto (lys mens sola er oppe)
   lv_obj_t *lbl_theme = make_label(cont, FONT_12, CP_TEXT, TXT_THEME);
-  lv_obj_align(lbl_theme, LV_ALIGN_TOP_LEFT, 0, 112);
+  lv_obj_align(lbl_theme, LV_ALIGN_TOP_LEFT, 0, 96);
   theme_dd = lv_dropdown_create(cont);
   lv_dropdown_set_options_static(theme_dd, TXT_THEME_OPTIONS);
   lv_dropdown_set_selected(theme_dd, theme_mode);
@@ -2119,11 +2119,11 @@ void create_settings_window() {
   lv_obj_set_style_pad_ver(theme_dd, 4, 0);
   lv_obj_set_style_text_font(theme_dd, FONT_12, 0);
   lv_obj_set_style_text_font(lv_dropdown_get_list(theme_dd), FONT_12, 0);
-  lv_obj_align(theme_dd, LV_ALIGN_TOP_RIGHT, 0, 106);
+  lv_obj_align(theme_dd, LV_ALIGN_TOP_RIGHT, 0, 90);
   lv_obj_add_event_cb(theme_dd, settings_event_handler, LV_EVENT_VALUE_CHANGED, NULL);
 
   lv_obj_t *lbl_scheme = make_label(cont, FONT_12, CP_TEXT, TXT_SCHEME);
-  lv_obj_align(lbl_scheme, LV_ALIGN_TOP_LEFT, 0, 146);
+  lv_obj_align(lbl_scheme, LV_ALIGN_TOP_LEFT, 0, 128);
   scheme_dd = lv_dropdown_create(cont);
   lv_dropdown_set_options_static(scheme_dd, TXT_SCHEME_OPTIONS);
   lv_dropdown_set_selected(scheme_dd, color_scheme);
@@ -2131,11 +2131,11 @@ void create_settings_window() {
   lv_obj_set_style_pad_ver(scheme_dd, 4, 0);
   lv_obj_set_style_text_font(scheme_dd, FONT_12, 0);
   lv_obj_set_style_text_font(lv_dropdown_get_list(scheme_dd), FONT_12, 0);
-  lv_obj_align(scheme_dd, LV_ALIGN_TOP_RIGHT, 0, 140);
+  lv_obj_align(scheme_dd, LV_ALIGN_TOP_RIGHT, 0, 122);
   lv_obj_add_event_cb(scheme_dd, settings_event_handler, LV_EVENT_VALUE_CHANGED, NULL);
 
   lv_obj_t *lbl_loc_l = make_label(cont, FONT_12, CP_TEXT, TXT_LOCATION);
-  lv_obj_align(lbl_loc_l, LV_ALIGN_TOP_LEFT, 0, 180);
+  lv_obj_align(lbl_loc_l, LV_ALIGN_TOP_LEFT, 0, 162);
   lbl_loc = make_label(cont, FONT_12, CP_TEXT, location.c_str());
   lv_label_set_long_mode(lbl_loc, LV_LABEL_LONG_DOT);
   lv_obj_set_width(lbl_loc, 170);
@@ -2143,7 +2143,7 @@ void create_settings_window() {
 
   // Knapper
   lv_obj_t *btn_loc = make_settings_button(cont, TXT_BTN_LOCATION, 66, change_location_event_cb);
-  lv_obj_align(btn_loc, LV_ALIGN_TOP_LEFT, 0, 200);
+  lv_obj_align(btn_loc, LV_ALIGN_TOP_LEFT, 0, 182);
 
   lv_obj_t *btn_cal = make_settings_button(cont, TXT_BTN_CALIBRATE, 66, calibrate_event_cb);
   lv_obj_align_to(btn_cal, btn_loc, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
