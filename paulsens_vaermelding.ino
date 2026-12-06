@@ -23,10 +23,11 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 4
+#define FW_VERSION 5
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
+#define OTA_INTERVAL_MS (3UL * 3600UL * 1000UL)  // og deretter hver 3. time
 #define DAILY_RESTART_HOUR 4          // stille omstart hver natt for å holde enheten frisk
 #define DAILY_RESTART_MIN_UPTIME_MS (6UL * 3600UL * 1000UL)
 #define WDT_TIMEOUT_S 120             // vakthund: starter på nytt hvis programmet henger lenger enn dette
@@ -362,6 +363,7 @@ static uint32_t location_gen = 0;
 static char pending_query[64] = "";   // nytt søk skrevet mens forrige pågikk
 static int32_t ota_checked_day = -1;  // dagnummer for siste nattlige sjekk
 static bool ota_boot_checked = false;
+static uint32_t ota_last_check_ms = 0;
 
 // ---------- UI ----------
 static lv_obj_t *main_scr;
@@ -928,7 +930,12 @@ void loop() {
     fetch_weather();
   }
 
-  if (!ota_boot_checked && millis() > OTA_BOOT_CHECK_MS && step_count > 0) ota_boot_checked = request_ota();
+  if (!ota_boot_checked && millis() > OTA_BOOT_CHECK_MS && step_count > 0) {
+    ota_boot_checked = request_ota();
+    ota_last_check_ms = millis();
+  } else if (ota_boot_checked && !settings_win && millis() - ota_last_check_ms > OTA_INTERVAL_MS && request_ota()) {
+    ota_last_check_ms = millis();  // i tillegg til nattsjekken: enheter som aldri slås av får nye versjoner innen noen timer
+  }
 
   delay(5);
 }

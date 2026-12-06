@@ -33,7 +33,7 @@ Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; na
 ## Oppdatering over nett (OTA)
 
 Enhetene sjekker `version.txt` i siste release på
-[GitHub](https://github.com/paulsenjanerik/paulsens-vaermelding/releases) kl. 03 hver natt og 2 minutter
+[GitHub](https://github.com/paulsenjanerik/paulsens-vaermelding/releases) kl. 03 hver natt, hver 3. time og 2 minutter
 etter oppstart. Er tallet høyere enn `FW_VERSION`, lastes `firmware.bin` ned og installeres, og enheten
 starter stille på nytt.
 
