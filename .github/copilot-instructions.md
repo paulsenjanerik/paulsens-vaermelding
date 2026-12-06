@@ -21,7 +21,7 @@ hos andre uten vedlikehold. **Robusthet og enkelhet går foran nye funksjoner.**
 - `wm_strings_no.h` må også ligge i `libraries/WiFiManager/` (`build_opt.h` peker på den).
 
 ## Publisere ny versjon (OTA)
-1. Øk `#define FW_VERSION` i `paulsens_vaermelding.ino` (nå: 2).
+1. Øk `#define FW_VERSION` i `paulsens_vaermelding.ino` (nå: 3).
 2. `.\publiser.ps1 "Hva er nytt"`. Skriptet kompilerer, committer, pusher og lager GitHub-release `vN`
    med `firmware.bin` + `version.txt`.
 Enhetene sjekker `https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/version.txt`
@@ -38,8 +38,8 @@ Testet ende til ende v1 → v2 den 2026-12-06.
   må kalle `feed_wdt()`; i nettverksoppgaven brukes `esp_task_wdt_reset()`.
 - **Stille omstart** (`quiet_restart`): `RTC_NOINIT`-flagg gjør at neste oppstart holder skjermen mørk
   til klokka er kjent og ikke åpner Wi-Fi-portalen. Brukes kl. 04 hver natt og etter OTA.
-- Tema: `PAL_DARK` / `PAL_LIGHT`, Auto følger soloppgang (`sun_times`). Temperaturer farges med
-  `temp_color()` (pluss rød, minus blå, 0° tekstfarge).
+- Tema: palettene `PAL_*` samles i `SCHEMES` (mørk + lys per palett); `color_scheme` og `theme_mode` (Mørk/Lys/Auto
+  følger `sun_times`) velger `wanted_palette()`. Temperaturer farges med `temp_color()` (gradient).
 - Nattmodus: `night_level` = Vanlig / Dimmet (`NIGHT_DIM_BRIGHTNESS` = 4) / Skjerm av.
 
 ## Feller vi har gått i (ikke gjør dem igjen)
@@ -55,13 +55,13 @@ Testet ende til ende v1 → v2 den 2026-12-06.
   sertifikatleverandør, må fila lages på nytt, ellers slutter OTA å virke.
 
 ## Åpne oppgaver
-1. **Sjekke skjermen visuelt** (bare seriellogg er sjekket): vindlinja under «Føles som» (kan overlappe
-   værikonet), natt-nedtrekkslista og to-linjers kreditering nederst i innstillingene, og den nye
-   Wi-Fi-oppsettskjermen (`TXT_WIFI_STEPS`, FONT_14).
-2. **Stedssøk** er gjort asynkront (`start_geocode`, viser «Søker...»), men ikke testet på enheten.
-3. Justere `NIGHT_DIM_BRIGHTNESS` når den er sett i mørket.
-4. **Laste opp med kabel på de andre enhetene** (én gang, partisjonsoppsettet er endret). Deretter tar OTA over.
-5. Slette gamle mappa `Documents/Arduino/weather` (utdatert; sikkerhetskopi i `weather_backup_2026-12-06`).
+1. Justere `NIGHT_DIM_BRIGHTNESS` når den er sett i mørket.
+2. Sjekke alle seks paletter (særlig lyse varianter) for kontrast på enheten.
+3. Flashe de nye enhetene med kabel (`.\last_opp.ps1 COMx`, se README). Deretter tar OTA over.
+4. Slette gamle mappa `Documents/Arduino/weather` (utdatert; sikkerhetskopi i `weather_backup_2026-12-06`).
+
+Gjort 2026-12-06: UI-fiks (kun bynavn i topp, nedbørkolonne, innstillinger uten overlapp), fargetemaer
+(`SCHEMES`, pref-nøkkel `scheme`), OTA v2 → v3 testet på enhet. Skjermen er sjekket visuelt på hoved- og innstillingsskjermen; stedssøk er ikke testet.
 
 ## Arbeidsmåte
 - Kompiler etter hver endring. Last opp og les serielloggen når det er mulig (PowerShell `System.IO.Ports.SerialPort`).

@@ -6,8 +6,12 @@ Laget av Jan Erik til familien Paulsen (jul 2026).
 Viser vær fra **yr / MET Norway** (api.met.no) for valgt sted: temperatur (rød for pluss, blå for minus),
 «føles som», vind med retning, værikon, og et 7-dagers varsel eller timevarsel (trykk på boksen for å bytte).
 
-Utseende: terminal/neon med monospace-skrift, mørkt eller lyst tema (Auto: lyst mens sola er oppe).
-Fargene ligger i `PAL_DARK` / `PAL_LIGHT`.
+Utseende: terminal/neon med monospace-skrift. Seks fargetemaer fra kjente webpaletter, hver med mørk og lys
+variant: **Cyberpunk** (standard), **Catppuccin** (Mocha/Latte), **Nord**, **Tokyo Night** (Night/Day),
+**Gruvbox** og **Solarized**. «Modus» velger Mørk, Lys eller Auto (lys mens sola er oppe).
+Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; navnene i `TXT_SCHEME_OPTIONS`
+(`tekster.h`) må ha samme rekkefølge som `SCHEMES`. Temperaturer farges i en gradient
+(lilla – blå under 0°, gul-oransje – rød over 0°), helgedager er uthevet og kraftig vind/nedbør får varselfarge.
 
 ## Bruk
 
@@ -20,7 +24,7 @@ Fargene ligger i `PAL_DARK` / `PAL_LIGHT`.
 **Innstillinger** (trykk på skjermen):
 - Lysstyrke
 - Om natten: Vanlig lys / Dimmet / Skjerm av (standard, kl. 22–06). Et trykk gir fullt lys i 15 sekunder.
-- Tema, sted (søk etter by), kalibrer berøring, nullstill Wi-Fi
+- Farger (palett) og modus (mørk/lys/auto), sted (søk etter by), kalibrer berøring, nullstill Wi-Fi
 - Nederst: «Laget av Jan Erik (vN)» og «Værdata: MET Norway». vN er programversjonen.
 
 **Easter egg:** hold fingeren på værskjermen i 3 sekunder for en tilfeldig xkcd-stripe
@@ -59,6 +63,16 @@ og ESP32 sjekker SHA-256 for programmet før det tas i bruk. Feiler noe, kjører
 - `wm_strings_no.h` må også kopieres til `libraries/WiFiManager/` (`build_opt.h` peker på den).
 
 Med USB-kabel (ny enhet): `.\last_opp.ps1 COM5`. Får du «Could not open COM5», kobler du kabelen ut og inn igjen.
+
+### Flashe flere nye enheter (sjekkliste)
+
+1. Kjør `.\last_opp.ps1 COMx` for hver enhet. Første enhet kompilerer (ca. 2 min), resten bruker mellomlageret i `build/`.
+   Bruk alltid dette skriptet: det velger riktig partisjonsoppsett.
+2. Enheten starter og viser Wi-Fi-oppsett. Koble telefonen til «Paulsens vaermelding», velg hjemmenettet.
+   Den henter siste versjon over nett 2 minutter etter oppstart, så kabel trengs bare første gang.
+3. Standardsted er Kristiansand; endre i innstillingene (trykk på skjermen). Kalibrer berøring om trykk treffer feil.
+4. Sjekk at «Laget av Jan Erik (vN)» nederst i innstillingene viser siste versjon.
+5. Alle enheter deler samme program. Eventuelt personlige valg (sted, farger, lysstyrke) lagres i flash per enhet.
 
 ## Filer
 
