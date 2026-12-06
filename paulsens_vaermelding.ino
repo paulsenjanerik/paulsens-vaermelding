@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 2
+#define FW_VERSION 3
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -103,7 +103,8 @@ enum WxColor : uint8_t { WC_SUN, WC_MOON, WC_CLOUD, WC_RAIN, WC_SLEET, WC_SNOW, 
 struct Palette {
   bool dark;
   uint32_t bg, panel, accent, accent2, clock, text, soft, dim, line, button;
-  uint32_t temp_plus, temp_minus;  // farge på plussgrader (varm) og minusgrader (kald); 0° bruker tekstfargen
+  uint32_t temp_plus, temp_minus;  // varm rød og isblå; 0° bruker tekstfargen
+  uint32_t temp_mild, temp_cold;   // ytterpunkter i gradienten: mildt (rett over 0) og streng kulde
   uint32_t wx[WC_COUNT];
 };
 
@@ -121,6 +122,8 @@ static const Palette PAL_DARK = {
   0x007a91,  // knapper i innstillinger
   0xff5a4a,  // plussgrader: varm rød
   0x4dd2ff,  // minusgrader: isblå
+  0xffc247,  // mildt: gul-oransje
+  0xb388ff,  // streng kulde: lilla
   { 0xffd000, 0xf0f4ff, 0xe6ecf5, 0x33ccff, 0x99ddff, 0xffffff, 0xff36d9 },
 };
 
@@ -138,8 +141,76 @@ static const Palette PAL_LIGHT = {
   0x006a80,  // knapper
   0xc62828,  // plussgrader: mørk rød
   0x0050a8,  // minusgrader: mørk blå
+  0xc27400,  // mildt: mørk rav
+  0x5b2db0,  // streng kulde: mørk lilla
   { 0xc27400, 0x334155, 0x334155, 0x0058b0, 0x1f6fb5, 0x2a4f8f, 0xb0006a },
 };
+
+// Fargetemaer fra kjente webpaletter, hver med mørk og lys variant. Rekkefølgen = TXT_SCHEME_OPTIONS.
+// Felt: dark, bg, panel, accent, accent2, clock, text, soft, dim, line, button, plus, minus, mild, cold, wx{sol, måne, sky, regn, sludd, snø, torden}
+static const Palette PAL_CATPPUCCIN_DARK = {  // Catppuccin Mocha
+  true, 0x1e1e2e, 0x181825, 0x89dceb, 0xf5c2e7, 0xf9e2af, 0xcdd6f4, 0xbac2de, 0x7f849c, 0x45475a, 0x4a5bb0,
+  0xf38ba8, 0x89b4fa, 0xfab387, 0xcba6f7,
+  { 0xf9e2af, 0xcdd6f4, 0xa6adc8, 0x74c7ec, 0x94e2d5, 0xf2f4ff, 0xf5c2e7 },
+};
+static const Palette PAL_CATPPUCCIN_LIGHT = {  // Catppuccin Latte
+  false, 0xeff1f5, 0xe6e9ef, 0x04a5e5, 0xea76cb, 0x8839ef, 0x4c4f69, 0x5c5f77, 0x8c8fa1, 0xccd0da, 0x1e66f5,
+  0xd20f39, 0x1e66f5, 0xdf8e1d, 0x7287fd,
+  { 0xdf8e1d, 0x5c5f77, 0x6c6f85, 0x1e66f5, 0x179299, 0x7287fd, 0x8839ef },
+};
+static const Palette PAL_NORD_DARK = {  // Nord
+  true, 0x2e3440, 0x3b4252, 0x88c0d0, 0xb48ead, 0xebcb8b, 0xeceff4, 0xd8dee9, 0x8d99ad, 0x4c566a, 0x5e81ac,
+  0xbf616a, 0x81a1c1, 0xd08770, 0xb48ead,
+  { 0xebcb8b, 0xe5e9f0, 0xd8dee9, 0x81a1c1, 0x8fbcbb, 0xeceff4, 0xb48ead },
+};
+static const Palette PAL_NORD_LIGHT = {
+  false, 0xeceff4, 0xe5e9f0, 0x5e81ac, 0x9a6a94, 0x9a5b2e, 0x2e3440, 0x3b4252, 0x6b7689, 0xd8dee9, 0x5e81ac,
+  0xbf616a, 0x5e81ac, 0xc0703f, 0x7b5a99,
+  { 0xc08a2b, 0x4c566a, 0x4c566a, 0x5e81ac, 0x4f8a8b, 0x81a1c1, 0x9a6a94 },
+};
+static const Palette PAL_TOKYO_DARK = {  // Tokyo Night
+  true, 0x1a1b26, 0x16161e, 0x7dcfff, 0xbb9af7, 0xe0af68, 0xc0caf5, 0xa9b1d6, 0x565f89, 0x292e42, 0x3d59a1,
+  0xf7768e, 0x7aa2f7, 0xff9e64, 0xbb9af7,
+  { 0xe0af68, 0xc0caf5, 0xa9b1d6, 0x7aa2f7, 0x73daca, 0xe0e6ff, 0xbb9af7 },
+};
+static const Palette PAL_TOKYO_LIGHT = {  // Tokyo Night Day
+  false, 0xe1e2e7, 0xd5d6db, 0x007197, 0x9854f1, 0x8c6c3e, 0x3760bf, 0x4c5a8f, 0x848cb5, 0xc4c8da, 0x2e7de9,
+  0xf52a65, 0x2e7de9, 0xb15c00, 0x9854f1,
+  { 0xb15c00, 0x4c5a8f, 0x6172b0, 0x2e7de9, 0x007197, 0x5a7fd6, 0x9854f1 },
+};
+static const Palette PAL_GRUVBOX_DARK = {  // Gruvbox
+  true, 0x282828, 0x1d2021, 0x8ec07c, 0xd3869b, 0xfabd2f, 0xebdbb2, 0xd5c4a1, 0x928374, 0x3c3836, 0x6b7f5a,
+  0xfb4934, 0x83a598, 0xfe8019, 0xd3869b,
+  { 0xfabd2f, 0xebdbb2, 0xbdae93, 0x83a598, 0x8ec07c, 0xfbf1c7, 0xd3869b },
+};
+static const Palette PAL_GRUVBOX_LIGHT = {
+  false, 0xfbf1c7, 0xf2e5bc, 0x427b58, 0x8f3f71, 0xaf3a03, 0x3c3836, 0x504945, 0x7c6f64, 0xd5c4a1, 0x427b58,
+  0x9d0006, 0x076678, 0xb57614, 0x8f3f71,
+  { 0xb57614, 0x504945, 0x665c54, 0x076678, 0x427b58, 0x458588, 0x8f3f71 },
+};
+static const Palette PAL_SOLAR_DARK = {  // Solarized
+  true, 0x002b36, 0x073642, 0x2aa198, 0xd33682, 0xb58900, 0xeee8d5, 0x93a1a1, 0x657b83, 0x0f4a59, 0x268bd2,
+  0xdc322f, 0x268bd2, 0xcb4b16, 0x6c71c4,
+  { 0xb58900, 0xeee8d5, 0x93a1a1, 0x268bd2, 0x2aa198, 0xfdf6e3, 0xd33682 },
+};
+static const Palette PAL_SOLAR_LIGHT = {
+  false, 0xfdf6e3, 0xeee8d5, 0x1f7f77, 0xd33682, 0x9a7300, 0x073642, 0x586e75, 0x839496, 0xd6cfb9, 0x268bd2,
+  0xdc322f, 0x268bd2, 0xcb4b16, 0x6c71c4,
+  { 0xb58900, 0x586e75, 0x657b83, 0x268bd2, 0x2aa198, 0x6c71c4, 0xd33682 },
+};
+
+struct Scheme {
+  const Palette *dark, *light;
+};
+static const Scheme SCHEMES[] = {
+  { &PAL_DARK, &PAL_LIGHT },  // Cyberpunk (standard)
+  { &PAL_CATPPUCCIN_DARK, &PAL_CATPPUCCIN_LIGHT },
+  { &PAL_NORD_DARK, &PAL_NORD_LIGHT },
+  { &PAL_TOKYO_DARK, &PAL_TOKYO_LIGHT },
+  { &PAL_GRUVBOX_DARK, &PAL_GRUVBOX_LIGHT },
+  { &PAL_SOLAR_DARK, &PAL_SOLAR_LIGHT },
+};
+#define SCHEME_COUNT (int)(sizeof(SCHEMES) / sizeof(SCHEMES[0]))
 
 static const Palette *pal = &PAL_DARK;
 
@@ -170,6 +241,7 @@ uint32_t draw_buf[DRAW_BUF_SIZE / 4];
 static Preferences prefs;
 static uint8_t night_level = NIGHT_LEVEL_DEFAULT;
 static uint8_t theme_mode = THEME_DEFAULT;
+static uint8_t color_scheme = 0;  // indeks i SCHEMES
 static uint8_t night_start_hour = NIGHT_START_DEFAULT;
 static uint8_t night_end_hour = NIGHT_END_DEFAULT;
 static uint32_t brightness = BRIGHTNESS_DEFAULT;
@@ -325,6 +397,7 @@ static lv_obj_t *night_level_dd;
 static lv_obj_t *night_start_dd;
 static lv_obj_t *night_end_dd;
 static lv_obj_t *theme_dd;
+static lv_obj_t *scheme_dd;
 static lv_obj_t *btn_close_obj;
 
 // Sidene: 0 = værmelding. Flere sider kan legges til (trykk venstre/høyre blar mellom dem).
@@ -454,10 +527,12 @@ static void format_temp(char *buf, size_t len, float c, bool with_unit = true) {
   else snprintf(buf, len, "%d°", v);
 }
 
-// Rød for plussgrader, blå for minusgrader. Avgjøres av det avrundede tallet som vises, så «0°» får vanlig tekstfarge.
+// Gradert temperaturfarge: lilla (streng kulde) - blå (minus), vanlig tekst ved 0°, gul-oransje (mildt) - rød (varmt)
 static uint32_t temp_color(float c) {
   int v = (int)lroundf(c);
-  return v > 0 ? pal->temp_plus : (v < 0 ? pal->temp_minus : pal->text);
+  if (v == 0) return pal->text;
+  if (v < 0) return lv_color_to_u32(lv_color_mix(lv_color_hex(pal->temp_cold), lv_color_hex(pal->temp_minus), (uint8_t)(min(-v, 15) * 255 / 15)));
+  return lv_color_to_u32(lv_color_mix(lv_color_hex(pal->temp_plus), lv_color_hex(pal->temp_mild), (uint8_t)(min(v, 25) * 255 / 25)));
 }
 
 // Skriver temperaturen i labelen og farger den
@@ -482,6 +557,7 @@ static void save_prefs() {
   prefs.putUChar("nightEnd", night_end_hour);
   prefs.putUInt("brightness", brightness);
   prefs.putUChar("theme", theme_mode);
+  prefs.putUChar("scheme", color_scheme);
 }
 
 static void load_prefs() {
@@ -496,6 +572,7 @@ static void load_prefs() {
   night_end_hour = prefs.getUChar("nightEnd", NIGHT_END_DEFAULT) % 24;
   brightness = constrain(prefs.getUInt("brightness", BRIGHTNESS_DEFAULT), BRIGHTNESS_MIN, 255);
   theme_mode = prefs.getUChar("theme", THEME_DEFAULT) % 3;
+  color_scheme = prefs.getUChar("scheme", 0) % SCHEME_COUNT;
   touch_x0 = prefs.getInt("calX0", TOUCH_X0_DEFAULT);
   touch_x1 = prefs.getInt("calX1", TOUCH_X1_DEFAULT);
   touch_y0 = prefs.getInt("calY0", TOUCH_Y0_DEFAULT);
@@ -595,9 +672,10 @@ static bool sun_is_up() {
 }
 
 static const Palette *wanted_palette() {
-  if (theme_mode == THEME_LIGHT) return &PAL_LIGHT;
-  if (theme_mode == THEME_DARK) return &PAL_DARK;
-  return sun_is_up() ? &PAL_LIGHT : &PAL_DARK;
+  const Scheme &s = SCHEMES[color_scheme];
+  if (theme_mode == THEME_LIGHT) return s.light;
+  if (theme_mode == THEME_DARK) return s.dark;
+  return sun_is_up() ? s.light : s.dark;
 }
 
 static void apply_lvgl_theme() {
@@ -767,7 +845,7 @@ void setup() {
   lv_indev_set_read_cb(indev, touchscreen_read);
 
   load_prefs();
-  pal = (theme_mode == THEME_LIGHT) ? &PAL_LIGHT : &PAL_DARK;  // Auto avgjøres når klokka er kjent
+  pal = (theme_mode == THEME_LIGHT) ? SCHEMES[color_scheme].light : SCHEMES[color_scheme].dark;  // Auto avgjøres når klokka er kjent
   apply_lvgl_theme();
 
   // Stille omstart (daglig/oppdatering): mørk skjerm til klokka er kjent, ingen oppsettside
@@ -932,7 +1010,7 @@ static lv_obj_t *make_header(lv_obj_t *page, const char *title, lv_obj_t **clock
 
   lv_obj_t *t = make_label(page, FONT_MONO_B16, CP_CYAN, title);
   lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
-  lv_obj_set_width(t, 150);
+  lv_obj_set_size(t, 150, 20);  // fast høyde, ellers brytes lang tekst i stedet for å kuttes med «...»
   lv_obj_align(t, LV_ALIGN_TOP_LEFT, 28, 3);
 
   *clock_out = make_label(page, FONT_MONO_14, CP_YELLOW, "");
@@ -958,7 +1036,10 @@ static void make_edge_hints(lv_obj_t *page, int y_center) {
 
 static void set_place_label() {
   char buf[96];
-  snprintf(buf, sizeof(buf), "> %s", location.c_str());
+  String city = location;
+  int comma = city.indexOf(',');
+  if (comma > 0) city = city.substring(0, comma);  // «Kristiansand, Agder» -> «Kristiansand»
+  snprintf(buf, sizeof(buf), "> %s", city.c_str());
   lv_label_set_text(lbl_place, buf);
 }
 
@@ -1038,7 +1119,7 @@ void create_ui() {
     img_daily[i] = make_label(box_daily, FONT_WX_SMALL, WXC_CLOUD, "");
     lv_obj_set_width(img_daily[i], 34);
     lv_obj_set_style_text_align(img_daily[i], LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(img_daily[i], LV_ALIGN_TOP_LEFT, 44, y - 3);
+    lv_obj_align(img_daily[i], LV_ALIGN_TOP_LEFT, 54, y - 3);
     lbl_daily_dayt[i] = make_label(box_daily, FONT_MONO_B16, CP_TEXT, "");
     lv_obj_align(lbl_daily_dayt[i], LV_ALIGN_TOP_RIGHT, -58, y);
     lbl_daily_night[i] = make_label(box_daily, FONT_MONO_B16, CP_TEXT, "");
@@ -1565,7 +1646,7 @@ static void set_wind_label(const ForecastStep &s) {
   else if (isnan(s.wind_dir)) snprintf(buf, sizeof(buf), "%s %d m/s", TXT_WIND, v);
   else snprintf(buf, sizeof(buf), "%s %d m/s %s", TXT_WIND, v, DIRS[(int)lroundf(s.wind_dir / 45.0f) & 7]);
   lv_label_set_text(lbl_wind, buf);
-  lv_obj_set_style_text_color(lbl_wind, lv_color_hex(v >= 11 ? CP_MAGENTA : CP_SOFT), 0);
+  lv_obj_set_style_text_color(lbl_wind, lv_color_hex(v >= 11 ? CP_MAGENTA : (v >= 6 ? CP_YELLOW : CP_SOFT)), 0);
 }
 
 void render_weather() {
@@ -1610,11 +1691,13 @@ void render_weather() {
     const ForecastStep &s = steps[idx];
     if (i == 0) {
       lv_label_set_text(lbl_hourly[i], TXT_NOW);
+      lv_obj_set_style_text_color(lbl_hourly[i], lv_color_hex(CP_CYAN), 0);
     } else {
       struct tm lt;
       localtime_r(&s.t, &lt);
       snprintf(buf, sizeof(buf), "%02d", lt.tm_hour);
       lv_label_set_text(lbl_hourly[i], buf);
+      lv_obj_set_style_text_color(lbl_hourly[i], lv_color_hex(CP_TEXT), 0);
     }
     lv_obj_clear_flag(img_hourly[i], LV_OBJ_FLAG_HIDDEN);
     set_wx_icon(img_hourly[i], s.sym1.kind != WX_NONE ? s.sym1 : s.sym6);
@@ -1623,8 +1706,10 @@ void render_weather() {
       int tenths = (int)lroundf(s.precip1 * 10.0f);
       snprintf(buf, sizeof(buf), "%d,%d mm", tenths / 10, tenths % 10);
       lv_label_set_text(lbl_hourly_precip[i], buf);
+      lv_obj_set_style_text_color(lbl_hourly_precip[i], lv_color_hex(s.precip1 >= 2.0f ? CP_MAGENTA : CP_CYAN), 0);
     } else {
-      lv_label_set_text(lbl_hourly_precip[i], "");
+      lv_label_set_text(lbl_hourly_precip[i], "-");
+      lv_obj_set_style_text_color(lbl_hourly_precip[i], lv_color_hex(CP_DIM), 0);
     }
     set_temp_label(lbl_hourly_temp[i], s.temp);
   }
@@ -1684,7 +1769,9 @@ void render_weather() {
       struct tm lt;
       gmtime_r(&noon, &lt);
       lv_label_set_text(lbl_daily_day[d], TXT_WEEKDAYS[lt.tm_wday]);
+      lv_obj_set_style_text_color(lbl_daily_day[d], lv_color_hex((lt.tm_wday == 0 || lt.tm_wday == 6) ? CP_MAGENTA : CP_TEXT), 0);
     }
+    if (d == 0) lv_obj_set_style_text_color(lbl_daily_day[d], lv_color_hex(CP_CYAN), 0);
     // Er dagen allerede over (i kveld), eller mangler natten (siste dag), vises en strek
     lv_obj_t *cells[2] = { lbl_daily_dayt[d], lbl_daily_night[d] };
     float vals[2] = { tday, tnight };
@@ -1935,6 +2022,8 @@ static void settings_event_handler(lv_event_t *e) {
     night_end_hour = lv_dropdown_get_selected(night_end_dd);
   } else if (tgt == theme_dd) {
     theme_mode = lv_dropdown_get_selected(theme_dd);
+  } else if (tgt == scheme_dd) {
+    color_scheme = lv_dropdown_get_selected(scheme_dd);
   } else if (tgt == btn_close_obj) {
     close_settings();
   }
@@ -2004,7 +2093,7 @@ void create_settings_window() {
   night_level_dd = lv_dropdown_create(cont);
   lv_dropdown_set_options_static(night_level_dd, TXT_NIGHT_OPTIONS);
   lv_dropdown_set_selected(night_level_dd, night_level);
-  lv_obj_set_width(night_level_dd, 150);
+  lv_obj_set_width(night_level_dd, 135);
   lv_obj_set_style_pad_ver(night_level_dd, 4, 0);
   lv_obj_set_style_text_font(night_level_dd, FONT_12, 0);
   lv_obj_set_style_text_font(lv_dropdown_get_list(night_level_dd), FONT_12, 0);
@@ -2026,15 +2115,27 @@ void create_settings_window() {
   theme_dd = lv_dropdown_create(cont);
   lv_dropdown_set_options_static(theme_dd, TXT_THEME_OPTIONS);
   lv_dropdown_set_selected(theme_dd, theme_mode);
-  lv_obj_set_width(theme_dd, 150);
+  lv_obj_set_width(theme_dd, 135);
   lv_obj_set_style_pad_ver(theme_dd, 4, 0);
   lv_obj_set_style_text_font(theme_dd, FONT_12, 0);
   lv_obj_set_style_text_font(lv_dropdown_get_list(theme_dd), FONT_12, 0);
   lv_obj_align(theme_dd, LV_ALIGN_TOP_RIGHT, 0, 106);
   lv_obj_add_event_cb(theme_dd, settings_event_handler, LV_EVENT_VALUE_CHANGED, NULL);
 
+  lv_obj_t *lbl_scheme = make_label(cont, FONT_12, CP_TEXT, TXT_SCHEME);
+  lv_obj_align(lbl_scheme, LV_ALIGN_TOP_LEFT, 0, 146);
+  scheme_dd = lv_dropdown_create(cont);
+  lv_dropdown_set_options_static(scheme_dd, TXT_SCHEME_OPTIONS);
+  lv_dropdown_set_selected(scheme_dd, color_scheme);
+  lv_obj_set_width(scheme_dd, 135);
+  lv_obj_set_style_pad_ver(scheme_dd, 4, 0);
+  lv_obj_set_style_text_font(scheme_dd, FONT_12, 0);
+  lv_obj_set_style_text_font(lv_dropdown_get_list(scheme_dd), FONT_12, 0);
+  lv_obj_align(scheme_dd, LV_ALIGN_TOP_RIGHT, 0, 140);
+  lv_obj_add_event_cb(scheme_dd, settings_event_handler, LV_EVENT_VALUE_CHANGED, NULL);
+
   lv_obj_t *lbl_loc_l = make_label(cont, FONT_12, CP_TEXT, TXT_LOCATION);
-  lv_obj_align(lbl_loc_l, LV_ALIGN_TOP_LEFT, 0, 148);
+  lv_obj_align(lbl_loc_l, LV_ALIGN_TOP_LEFT, 0, 180);
   lbl_loc = make_label(cont, FONT_12, CP_TEXT, location.c_str());
   lv_label_set_long_mode(lbl_loc, LV_LABEL_LONG_DOT);
   lv_obj_set_width(lbl_loc, 170);
@@ -2042,7 +2143,7 @@ void create_settings_window() {
 
   // Knapper
   lv_obj_t *btn_loc = make_settings_button(cont, TXT_BTN_LOCATION, 66, change_location_event_cb);
-  lv_obj_align(btn_loc, LV_ALIGN_TOP_LEFT, 0, 170);
+  lv_obj_align(btn_loc, LV_ALIGN_TOP_LEFT, 0, 200);
 
   lv_obj_t *btn_cal = make_settings_button(cont, TXT_BTN_CALIBRATE, 66, calibrate_event_cb);
   lv_obj_align_to(btn_cal, btn_loc, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
@@ -2058,7 +2159,7 @@ void create_settings_window() {
   lv_obj_t *lbl_made_by = make_label(cont, FONT_12, CP_DIM, credits);
   lv_obj_align(lbl_made_by, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-  btn_close_obj = make_settings_button(cont, TXT_CLOSE, 80, settings_event_handler);
+  btn_close_obj = make_settings_button(cont, TXT_CLOSE, 60, settings_event_handler);
   lv_obj_align(btn_close_obj, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
 
   // Skjult tastatur for stedssøk (gjenbrukes)
