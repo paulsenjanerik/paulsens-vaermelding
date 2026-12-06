@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 1
+#define FW_VERSION 2
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
