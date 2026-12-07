@@ -27,6 +27,9 @@ Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; na
 - Farger (palett) og modus (mørk/lys/auto), sted (søk etter by), kalibrer berøring, nullstill Wi-Fi
 - Nederst: «Laget av Jan Erik (vN)» og «Værdata: MET Norway». vN er programversjonen.
 
+**Trykk på varselboksen** for å bla: 7 dager → time for time → strøm i dag → 7 dager.
+Strømprisene (øre/kWh inkl. 25 % mva, prisområde NO2) hentes fra hvakosterstrommen.no.
+
 **Easter egg:** hold fingeren på værskjermen i 3 sekunder for en tilfeldig xkcd-stripe
 (trykk for alt-teksten, trykk igjen for å gå tilbake).
 
