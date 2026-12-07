@@ -25,6 +25,12 @@
 #define TXT_WIND               "Vind"
 #define TXT_WIND_CALM          "Vindstille"
 #define TXT_TODAY             "I dag"
+#define TXT_PRICE_TITLE        "// STRØM I DAG"
+#define TXT_PRICE_LOADING      "Henter priser..."
+#define TXT_PRICE_NOW          "Nå"
+#define TXT_PRICE_UNIT         "øre/kWh"  // inkl. mva.
+#define TXT_PRICE_LOW          "Lavest"
+#define TXT_PRICE_HIGH         "høyest"
 #define TXT_NOW                "Nå"
 
 #define TXT_SETTINGS_TITLE     APP_NAME

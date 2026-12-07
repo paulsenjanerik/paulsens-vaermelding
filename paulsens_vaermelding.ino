@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 5
+#define FW_VERSION 6
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -338,7 +338,7 @@ static char dd_opts[MAX_PLACES * 73 + 1];
 // All henting av vær, stedssøk og oppdateringer skjer i en egen FreeRTOS-oppgave, så skjermen
 // svarer på trykk mens den venter på nettet. Oppgaven skriver i egne buffere (steps_new,
 // places_new); hovedløkka kopierer resultatet over når det kommer. LVGL brukes bare fra hovedløkka.
-enum JobType : uint8_t { JOB_WEATHER, JOB_GEOCODE, JOB_OTA };
+enum JobType : uint8_t { JOB_WEATHER, JOB_GEOCODE, JOB_OTA, JOB_PRICE };
 enum JobResult : uint8_t { JR_FAILED, JR_NEW, JR_UNCHANGED };
 struct NetJob {
   JobType type;
@@ -365,6 +365,15 @@ static int32_t ota_checked_day = -1;  // dagnummer for siste nattlige sjekk
 static bool ota_boot_checked = false;
 static uint32_t ota_last_check_ms = 0;
 
+// Strømpriser for i dag (hvakosterstrommen.no, prissone NO2), kr/kWh uten mva., én verdi per time
+#define PRICE_ZONE "NO2"
+#define PRICE_VAT 1.25f
+static float price_new[24], price_now[24];
+static int32_t price_day = -1;          // dagnummer prisene gjelder for (-1 = ingen)
+static int32_t price_req_day = -1;      // dagnummer for pågående henting
+static bool price_in_flight = false;
+static uint32_t next_price_ms = 0;
+
 // ---------- UI ----------
 static lv_obj_t *main_scr;
 static lv_obj_t *lbl_place;
@@ -379,6 +388,9 @@ static lv_obj_t *lbl_wind = nullptr;    // vind, på samme plass (vises når sta
 static lv_obj_t *lbl_col_a, *lbl_col_b;  // kolonneoverskrifter over varselboksen (DAG/NATT eller NEDBØR/TEMP)
 static lv_obj_t *box_daily;
 static lv_obj_t *box_hourly;
+static lv_obj_t *box_price;
+static lv_obj_t *bar_price[24];
+static lv_obj_t *lbl_price_now, *lbl_price_range, *lbl_price_axis[5];
 static lv_obj_t *lbl_daily_day[7];
 static lv_obj_t *lbl_daily_night[7];
 static lv_obj_t *lbl_daily_dayt[7];
@@ -587,6 +599,7 @@ void create_settings_window();
 void create_location_dialog();
 void fetch_weather();
 void render_weather();
+static void render_price();
 void check_for_night_mode();
 void run_touch_calibration();
 void run_xkcd();
@@ -929,7 +942,7 @@ void loop() {
     force_fetch = false;
     fetch_weather();
   }
-
+  request_price_if_needed();
   if (!ota_boot_checked && millis() > OTA_BOOT_CHECK_MS && step_count > 0) {
     ota_boot_checked = request_ota();
     ota_last_check_ms = millis();
@@ -985,9 +998,9 @@ static void page_tap_cb(lv_event_t *e) {
 }
 
 // DAG/NATT over døgnvarselet, NEDBØR/TEMP over timevarselet
-static void set_column_headers(bool hourly) {
-  lv_label_set_text_static(lbl_col_a, hourly ? TXT_COL_PRECIP : TXT_COL_DAY);
-  lv_label_set_text_static(lbl_col_b, hourly ? TXT_COL_TEMP : TXT_COL_NIGHT);
+static void set_column_headers(bool hourly, bool price = false) {
+  lv_label_set_text_static(lbl_col_a, price ? "" : (hourly ? TXT_COL_PRECIP : TXT_COL_DAY));
+  lv_label_set_text_static(lbl_col_b, price ? "" : (hourly ? TXT_COL_TEMP : TXT_COL_NIGHT));
   // Tallene er farget etter pluss/minus, så overskriftene er nøytrale (unntatt nedbør)
   lv_obj_set_style_text_color(lbl_col_a, lv_color_hex(hourly ? CP_CYAN : CP_SOFT), 0);
   lv_obj_set_style_text_color(lbl_col_b, lv_color_hex(CP_SOFT), 0);
@@ -1004,9 +1017,74 @@ static void daily_cb(lv_event_t *e) {
 
 static void hourly_cb(lv_event_t *e) {
   lv_obj_add_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
+  lv_label_set_text(lbl_forecast, TXT_PRICE_TITLE);
+  set_column_headers(false, true);
+  render_price();
+  lv_obj_clear_flag(box_price, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void price_cb(lv_event_t *e) {
+  lv_obj_add_flag(box_price, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(lbl_forecast, TXT_SEVEN_DAY);
   set_column_headers(false);
   lv_obj_clear_flag(box_daily, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Dagens strømpris: søyler per time (billig cyan, middels gul, dyr rød), nåværende time med ramme
+static void render_price() {
+  if (!box_price) return;
+  time_t now = time(nullptr);
+  bool have = time_is_valid() && price_day == local_day_number(now);
+  struct tm lt = {};
+  if (have) localtime_r(&now, &lt);
+
+  float lo = INFINITY, hi = -INFINITY;
+  int lo_h = 0, hi_h = 0;
+  for (int h = 0; h < 24 && have; h++) {
+    if (isnan(price_now[h])) continue;
+    if (price_now[h] < lo) { lo = price_now[h]; lo_h = h; }
+    if (price_now[h] > hi) { hi = price_now[h]; hi_h = h; }
+  }
+  have = have && !isinf(lo);
+
+  char buf[48];
+  if (!have) {
+    lv_label_set_text(lbl_price_now, TXT_PRICE_LOADING);
+    lv_obj_set_style_text_color(lbl_price_now, lv_color_hex(CP_DIM), 0);
+    lv_label_set_text(lbl_price_range, "");
+    for (int h = 0; h < 24; h++) lv_obj_add_flag(bar_price[h], LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+
+  uint32_t cheap = CP_CYAN, mid = CP_YELLOW, dear = pal->temp_plus;
+  const int chart_h = 80;
+  for (int h = 0; h < 24; h++) {
+    lv_obj_t *b = bar_price[h];
+    if (isnan(price_now[h])) {
+      lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+      continue;
+    }
+    float t = hi > lo ? (price_now[h] - lo) / (hi - lo) : 0.0f;
+    lv_color_t c = t < 0.5f ? lv_color_mix(lv_color_hex(mid), lv_color_hex(cheap), (uint8_t)(t * 2 * 255))
+                            : lv_color_mix(lv_color_hex(dear), lv_color_hex(mid), (uint8_t)((t - 0.5f) * 2 * 255));
+    int bh = 10 + (int)(t * (chart_h - 10));
+    lv_obj_set_size(b, 6, bh);
+    lv_obj_align(b, LV_ALIGN_TOP_LEFT, h * 8 + 1, 50 + chart_h - bh);
+    lv_obj_set_style_bg_color(b, c, 0);
+    lv_obj_set_style_border_width(b, h == lt.tm_hour ? 1 : 0, 0);
+    lv_obj_clear_flag(b, LV_OBJ_FLAG_HIDDEN);
+  }
+
+  float cur = isnan(price_now[lt.tm_hour]) ? lo : price_now[lt.tm_hour];
+  float t = hi > lo ? (cur - lo) / (hi - lo) : 0.0f;
+  lv_color_t cc = t < 0.5f ? lv_color_mix(lv_color_hex(mid), lv_color_hex(cheap), (uint8_t)(t * 2 * 255))
+                           : lv_color_mix(lv_color_hex(dear), lv_color_hex(mid), (uint8_t)((t - 0.5f) * 2 * 255));
+  snprintf(buf, sizeof(buf), TXT_PRICE_NOW " %d " TXT_PRICE_UNIT, (int)lroundf(cur * PRICE_VAT * 100.0f));
+  lv_label_set_text(lbl_price_now, buf);
+  lv_obj_set_style_text_color(lbl_price_now, cc, 0);
+  snprintf(buf, sizeof(buf), TXT_PRICE_LOW " kl %02d: %d\n" TXT_PRICE_HIGH " kl %02d: %d", lo_h, (int)lroundf(lo * PRICE_VAT * 100.0f),
+           hi_h, (int)lroundf(hi * PRICE_VAT * 100.0f));
+  lv_label_set_text(lbl_price_range, buf);
 }
 
 // Toppstripe: tannhjul (viser at et trykk her gir innstillinger) og tittel til venstre,
@@ -1148,6 +1226,29 @@ void create_ui() {
     lv_obj_align(lbl_hourly_temp[i], LV_ALIGN_TOP_RIGHT, 0, y);
   }
   lv_obj_add_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
+
+  box_price = make_forecast_box(scr, price_cb);
+  lbl_price_now = make_label(box_price, FONT_MONO_B16, CP_TEXT, "");
+  lv_obj_align(lbl_price_now, LV_ALIGN_TOP_LEFT, 0, 0);
+  lbl_price_range = make_label(box_price, FONT_MONO_11, CP_SOFT, "");
+  lv_obj_align(lbl_price_range, LV_ALIGN_TOP_LEFT, 0, 22);
+  for (int h = 0; h < 24; h++) {
+    bar_price[h] = lv_obj_create(box_price);
+    lv_obj_remove_style_all(bar_price[h]);
+    lv_obj_clear_flag(bar_price[h], LV_OBJ_FLAG_CLICKABLE);  // trykk går videre til boksen
+    lv_obj_set_style_bg_opa(bar_price[h], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(bar_price[h], lv_color_hex(CP_TEXT), 0);
+    lv_obj_set_style_border_opa(bar_price[h], LV_OPA_COVER, 0);
+    lv_obj_add_flag(bar_price[h], LV_OBJ_FLAG_HIDDEN);
+  }
+  static const char *const AXIS[5] = { "00", "06", "12", "18", "23" };
+  static const int AXIS_H[5] = { 0, 6, 12, 18, 23 };
+  for (int i = 0; i < 5; i++) {
+    lbl_price_axis[i] = make_label(box_price, FONT_MONO_11, CP_DIM, AXIS[i]);
+    lv_obj_align(lbl_price_axis[i], LV_ALIGN_TOP_LEFT, AXIS_H[i] * 8 - (i == 4 ? 2 : 0), 134);
+  }
+  lv_obj_add_flag(box_price, LV_OBJ_FLAG_HIDDEN);
+  render_price();
 }
 
 // ---------- Henting fra yr / MET Norway (kjøres i nettverksoppgaven) ----------
@@ -1407,6 +1508,61 @@ static int geocode_query(const char *q, Place *out) {
   return count;
 }
 
+// ---------- Strømpriser (kjøres i nettverksoppgaven) ----------
+// Svaret er ei liste med ett objekt per time (eller kvarter): leses ett og ett fra strømmen og midles per time.
+// path = «2026/12-07». Returnerer antall timer med pris (0 = feil).
+static int price_query(const char *path, float *out) {
+  if (WiFi.status() != WL_CONNECTED) return 0;
+  char url[96];
+  snprintf(url, sizeof(url), "https://www.hvakosterstrommen.no/api/v1/prices/%s_" PRICE_ZONE ".json", path);
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.useHTTP10(true);
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setUserAgent(APP_USER_AGENT);
+  int hours = 0;
+  if (http.begin(client, url) && http.GET() == HTTP_CODE_OK) {
+    float sum[24] = {};
+    int cnt[24] = {};
+    Stream &stream = json_stream(http);
+    bool ok = stream.find("[");
+    JsonDocument filter;
+    filter["NOK_per_kWh"] = true;
+    filter["time_start"] = true;
+    JsonDocument doc;
+    while (ok) {
+      if (deserializeJson(doc, stream, DeserializationOption::Filter(filter))) { ok = false; break; }
+      esp_task_wdt_reset();
+      const char *ts = doc["time_start"] | "";  // «2026-12-07T13:00:00+01:00»
+      if (strlen(ts) >= 13 && !doc["NOK_per_kWh"].isNull()) {
+        int h = atoi(ts + 11);
+        if (h >= 0 && h < 24) {
+          sum[h] += doc["NOK_per_kWh"].as<float>();
+          cnt[h]++;
+        }
+      }
+      char c;
+      do {
+        if (stream.readBytes(&c, 1) != 1) c = 0;
+      } while (c == ' ' || c == '\n' || c == '\r' || c == '\t');
+      if (c == ']') break;
+      if (c != ',') { ok = false; break; }
+    }
+    if (ok) {
+      for (int h = 0; h < 24; h++) {
+        out[h] = cnt[h] ? sum[h] / cnt[h] : NAN;
+        if (cnt[h]) hours++;
+      }
+    }
+  } else {
+    Serial.println("Henting av strømpriser feilet");
+  }
+  http.end();
+  Serial.printf("Strømpriser: %d timer\n", hours);
+  return hours;
+}
+
 // ---------- Oppdatering over nett (kjøres i nettverksoppgaven) ----------
 // GitHub sender videre til release-assets.githubusercontent.com; begge sjekkes mot rotsertifikatene i
 // ota_sertifikater.h, så ingen kan lure inn falsk programvare. Update sjekker i tillegg bildets SHA-256.
@@ -1502,6 +1658,10 @@ static void net_task(void *) {
       case JOB_OTA:
         r.res = job_ota();
         break;
+      case JOB_PRICE:
+        r.count = price_query(job.query, price_new);
+        r.res = r.count > 0 ? JR_NEW : JR_FAILED;
+        break;
     }
     xSemaphoreGive(net_mutex);
     esp_task_wdt_reset();
@@ -1577,6 +1737,23 @@ static bool request_ota() {
   return true;
 }
 
+// Henter dagens priser når vi ikke har dem (ved midnatt og etter oppstart). Ved feil prøves det på nytt etter 5 min.
+static void request_price_if_needed() {
+  if (price_in_flight || !time_is_valid() || WiFi.status() != WL_CONNECTED) return;
+  time_t now = time(nullptr);
+  int32_t today = local_day_number(now);
+  if (price_day == today || (int32_t)(millis() - next_price_ms) < 0) return;
+  struct tm lt;
+  localtime_r(&now, &lt);
+  NetJob job = {};
+  job.type = JOB_PRICE;
+  snprintf(job.query, sizeof(job.query), "%04d/%02d-%02d", lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
+  if (!post_job(job)) return;
+  price_in_flight = true;
+  price_req_day = today;
+  next_price_ms = millis() + 5UL * 60UL * 1000UL;
+}
+
 static bool restart_pending = false;
 
 static void process_net_results() {
@@ -1603,6 +1780,14 @@ static void process_net_results() {
       case JOB_OTA:
         ota_in_flight = false;
         if (r.res == JR_NEW) restart_pending = true;
+        break;
+      case JOB_PRICE:
+        price_in_flight = false;
+        if (r.res == JR_NEW) {
+          memcpy(price_now, price_new, sizeof(price_now));
+          price_day = price_req_day;
+          render_price();
+        }
         break;
     }
   }
@@ -1657,6 +1842,7 @@ static void set_wind_label(const ForecastStep &s) {
 }
 
 void render_weather() {
+  render_price();  // klokketimen har kanskje skiftet
   if (step_count == 0) return;
 
   time_t now = time(nullptr);
