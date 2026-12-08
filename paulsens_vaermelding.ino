@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 6
+#define FW_VERSION 7
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -134,10 +134,10 @@ static const Palette PAL_LIGHT = {
   0xf1f4f9,  // panel
   0x005f70,  // accent: mørk petrol
   0xb0006a,  // accent2: mørk magenta
-  0x7a4000,  // klokke: mørk rav
+  0x5a3000,  // klokke: mørk rav
   0x000000,  // tekst
   0x22324a,  // sekundær tekst
-  0x5b6a80,  // dempet
+  0x46546a,  // dempet
   0xc0cad8,  // linjer
   0x006a80,  // knapper
   0xc62828,  // plussgrader: mørk rød
@@ -155,7 +155,7 @@ static const Palette PAL_CATPPUCCIN_DARK = {  // Catppuccin Mocha
   { 0xf9e2af, 0xcdd6f4, 0xa6adc8, 0x74c7ec, 0x94e2d5, 0xf2f4ff, 0xf5c2e7 },
 };
 static const Palette PAL_CATPPUCCIN_LIGHT = {  // Catppuccin Latte
-  false, 0xeff1f5, 0xe6e9ef, 0x04a5e5, 0xea76cb, 0x8839ef, 0x4c4f69, 0x5c5f77, 0x8c8fa1, 0xccd0da, 0x1e66f5,
+  false, 0xeff1f5, 0xe6e9ef, 0x04a5e5, 0xea76cb, 0x8839ef, 0x4c4f69, 0x5c5f77, 0x6c6f85, 0xccd0da, 0x1e66f5,
   0xd20f39, 0x1e66f5, 0xdf8e1d, 0x7287fd,
   { 0xdf8e1d, 0x5c5f77, 0x6c6f85, 0x1e66f5, 0x179299, 0x7287fd, 0x8839ef },
 };
@@ -165,7 +165,7 @@ static const Palette PAL_NORD_DARK = {  // Nord
   { 0xebcb8b, 0xe5e9f0, 0xd8dee9, 0x81a1c1, 0x8fbcbb, 0xeceff4, 0xb48ead },
 };
 static const Palette PAL_NORD_LIGHT = {
-  false, 0xeceff4, 0xe5e9f0, 0x5e81ac, 0x9a6a94, 0x9a5b2e, 0x2e3440, 0x3b4252, 0x6b7689, 0xd8dee9, 0x5e81ac,
+  false, 0xeceff4, 0xe5e9f0, 0x5e81ac, 0x9a6a94, 0x9a5b2e, 0x2e3440, 0x3b4252, 0x56627a, 0xd8dee9, 0x5e81ac,
   0xbf616a, 0x5e81ac, 0xc0703f, 0x7b5a99,
   { 0xc08a2b, 0x4c566a, 0x4c566a, 0x5e81ac, 0x4f8a8b, 0x81a1c1, 0x9a6a94 },
 };
@@ -175,7 +175,7 @@ static const Palette PAL_TOKYO_DARK = {  // Tokyo Night
   { 0xe0af68, 0xc0caf5, 0xa9b1d6, 0x7aa2f7, 0x73daca, 0xe0e6ff, 0xbb9af7 },
 };
 static const Palette PAL_TOKYO_LIGHT = {  // Tokyo Night Day
-  false, 0xe1e2e7, 0xd5d6db, 0x007197, 0x9854f1, 0x8c6c3e, 0x3760bf, 0x4c5a8f, 0x848cb5, 0xc4c8da, 0x2e7de9,
+  false, 0xe1e2e7, 0xd5d6db, 0x007197, 0x9854f1, 0x8c6c3e, 0x3760bf, 0x4c5a8f, 0x6172b0, 0xc4c8da, 0x2e7de9,
   0xf52a65, 0x2e7de9, 0xb15c00, 0x9854f1,
   { 0xb15c00, 0x4c5a8f, 0x6172b0, 0x2e7de9, 0x007197, 0x5a7fd6, 0x9854f1 },
 };
@@ -185,7 +185,7 @@ static const Palette PAL_GRUVBOX_DARK = {  // Gruvbox
   { 0xfabd2f, 0xebdbb2, 0xbdae93, 0x83a598, 0x8ec07c, 0xfbf1c7, 0xd3869b },
 };
 static const Palette PAL_GRUVBOX_LIGHT = {
-  false, 0xfbf1c7, 0xf2e5bc, 0x427b58, 0x8f3f71, 0xaf3a03, 0x3c3836, 0x504945, 0x7c6f64, 0xd5c4a1, 0x427b58,
+  false, 0xfbf1c7, 0xf2e5bc, 0x427b58, 0x8f3f71, 0xaf3a03, 0x3c3836, 0x504945, 0x665c54, 0xd5c4a1, 0x427b58,
   0x9d0006, 0x076678, 0xb57614, 0x8f3f71,
   { 0xb57614, 0x504945, 0x665c54, 0x076678, 0x427b58, 0x458588, 0x8f3f71 },
 };
@@ -195,7 +195,7 @@ static const Palette PAL_SOLAR_DARK = {  // Solarized
   { 0xb58900, 0xeee8d5, 0x93a1a1, 0x268bd2, 0x2aa198, 0xfdf6e3, 0xd33682 },
 };
 static const Palette PAL_SOLAR_LIGHT = {
-  false, 0xfdf6e3, 0xeee8d5, 0x1f7f77, 0xd33682, 0x9a7300, 0x073642, 0x586e75, 0x839496, 0xd6cfb9, 0x268bd2,
+  false, 0xfdf6e3, 0xeee8d5, 0x1f7f77, 0xd33682, 0x9a7300, 0x073642, 0x586e75, 0x657b83, 0xd6cfb9, 0x268bd2,
   0xdc322f, 0x268bd2, 0xcb4b16, 0x6c71c4,
   { 0xb58900, 0x586e75, 0x657b83, 0x268bd2, 0x2aa198, 0x6c71c4, 0xd33682 },
 };
@@ -1098,8 +1098,8 @@ static lv_obj_t *make_header(lv_obj_t *page, const char *title, lv_obj_t **clock
   lv_obj_set_size(t, 150, 20);  // fast høyde, ellers brytes lang tekst i stedet for å kuttes med «...»
   lv_obj_align(t, LV_ALIGN_TOP_LEFT, 28, 3);
 
-  *clock_out = make_label(page, FONT_MONO_14, CP_YELLOW, "");
-  lv_obj_align(*clock_out, LV_ALIGN_TOP_RIGHT, -8, 5);
+  *clock_out = make_label(page, FONT_MONO_B16, CP_YELLOW, "");
+  lv_obj_align(*clock_out, LV_ALIGN_TOP_RIGHT, -8, 4);
 
   lv_obj_t *bar = lv_obj_create(page);
   lv_obj_remove_style_all(bar);
@@ -1168,10 +1168,10 @@ void create_ui() {
   img_today_icon = make_label(scr, FONT_WX_BIG, WXC_CLOUD, WX_GLYPHS[WX_NONE].day);
   lv_obj_set_width(img_today_icon, 116);
   lv_obj_set_style_text_align(img_today_icon, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(img_today_icon, LV_ALIGN_TOP_LEFT, 8, 30);
+  lv_obj_align(img_today_icon,   LV_ALIGN_TOP_LEFT, -7, 26);
 
   lbl_today_temp = make_label(scr, FONT_MONO_B40, CP_TEXT, TXT_TEMP_PLACEHOLDER);
-  lv_obj_align(lbl_today_temp, LV_ALIGN_TOP_RIGHT, -16, 48);
+  lv_obj_align(lbl_today_temp, LV_ALIGN_TOP_RIGHT, -16, 42);
 
   // «Føles som» + tallet i egen label (så tallet kan farges), lagt i en rad som holder seg høyrejustert
   lv_obj_t *feels_row = lv_obj_create(scr);
@@ -1179,21 +1179,21 @@ void create_ui() {
   lv_obj_set_size(feels_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(feels_row, LV_FLEX_FLOW_ROW);
   lv_obj_clear_flag(feels_row, LV_OBJ_FLAG_CLICKABLE);  // trykk går videre til siden
-  lv_obj_align(feels_row, LV_ALIGN_TOP_RIGHT, -16, 90);
+  lv_obj_align(feels_row, LV_ALIGN_TOP_RIGHT, -16, 84);
   lbl_today_feels_like = make_label(feels_row, FONT_MONO_14, CP_SOFT, TXT_FEELS_LIKE);
   lbl_today_feels_val = make_label(feels_row, FONT_MONO_14, CP_SOFT, "");
 
   lbl_status = make_label(scr, FONT_MONO_11, CP_DIM, "");
-  lv_obj_align(lbl_status, LV_ALIGN_TOP_RIGHT, -16, 108);
+  lv_obj_align(lbl_status, LV_ALIGN_TOP_RIGHT, -16, 102);
   lbl_wind = make_label(scr, FONT_MONO_14, CP_SOFT, "");
-  lv_obj_align(lbl_wind, LV_ALIGN_TOP_RIGHT, -16, 107);
+  lv_obj_align(lbl_wind, LV_ALIGN_TOP_RIGHT, -16, 101);
 
   // Overskrift over varselboksen
-  lbl_forecast = make_label(scr, FONT_MONO_11, CP_MAGENTA, TXT_SEVEN_DAY);
+  lbl_forecast = make_label(scr, FONT_MONO_14, CP_MAGENTA, TXT_SEVEN_DAY);
   lv_obj_align(lbl_forecast, LV_ALIGN_TOP_LEFT, 10, 125);
   // Kolonneoverskrifter rett over tallene i boksen (boksens innhold slutter 20 px fra høyre kant)
-  lbl_col_a = make_label(scr, FONT_MONO_11, CP_TEXT, "");
-  lbl_col_b = make_label(scr, FONT_MONO_11, CP_TEXT, "");
+  lbl_col_a = make_label(scr, FONT_MONO_14, CP_TEXT, "");
+  lbl_col_b = make_label(scr, FONT_MONO_14, CP_TEXT, "");
   set_column_headers(false);
 
   box_daily = make_forecast_box(scr, daily_cb);
