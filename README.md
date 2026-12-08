@@ -7,8 +7,8 @@ Viser vær fra **yr / MET Norway** (api.met.no) for valgt sted: temperatur (rød
 «føles som», vind med retning, værikon, og et 7-dagers varsel eller timevarsel (trykk på boksen for å bytte).
 
 Utseende: terminal/neon med monospace-skrift. Seks fargetemaer fra kjente webpaletter, hver med mørk og lys
-variant: **Cyberpunk** (standard), **Catppuccin** (Mocha/Latte), **Nord**, **Tokyo Night** (Night/Day),
-**Gruvbox** og **Solarized**. «Modus» velger Mørk, Lys eller Auto (lys mens sola er oppe).
+variant: **Cyberpunk**, **Catppuccin** (Mocha/Latte), **Nord**, **Tokyo Night** (Night/Day),
+**Gruvbox** (standard) og **Solarized**. «Modus» velger Mørk, Lys eller Auto (lys mens sola er oppe).
 Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; navnene i `TXT_SCHEME_OPTIONS`
 (`tekster.h`) må ha samme rekkefølge som `SCHEMES`. Temperaturer farges i en gradient
 (lilla – blå under 0°, gul-oransje – rød over 0°), helgedager er uthevet og kraftig vind/nedbør får varselfarge.

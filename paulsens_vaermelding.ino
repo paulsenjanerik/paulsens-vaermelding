@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 7
+#define FW_VERSION 8
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -242,7 +242,7 @@ uint32_t draw_buf[DRAW_BUF_SIZE / 4];
 static Preferences prefs;
 static uint8_t night_level = NIGHT_LEVEL_DEFAULT;
 static uint8_t theme_mode = THEME_DEFAULT;
-static uint8_t color_scheme = 0;  // indeks i SCHEMES
+static uint8_t color_scheme = 4;  // indeks i SCHEMES (4 = Gruvbox, standard)
 static uint8_t night_start_hour = NIGHT_START_DEFAULT;
 static uint8_t night_end_hour = NIGHT_END_DEFAULT;
 static uint32_t brightness = BRIGHTNESS_DEFAULT;
@@ -586,7 +586,7 @@ static void load_prefs() {
   night_end_hour = prefs.getUChar("nightEnd", NIGHT_END_DEFAULT) % 24;
   brightness = constrain(prefs.getUInt("brightness", BRIGHTNESS_DEFAULT), BRIGHTNESS_MIN, 255);
   theme_mode = prefs.getUChar("theme", THEME_DEFAULT) % 3;
-  color_scheme = prefs.getUChar("scheme", 0) % SCHEME_COUNT;
+  color_scheme = prefs.getUChar("scheme", 4) % SCHEME_COUNT;
   touch_x0 = prefs.getInt("calX0", TOUCH_X0_DEFAULT);
   touch_x1 = prefs.getInt("calX1", TOUCH_X1_DEFAULT);
   touch_y0 = prefs.getInt("calY0", TOUCH_Y0_DEFAULT);
