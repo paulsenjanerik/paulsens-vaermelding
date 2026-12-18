@@ -32,7 +32,7 @@ Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; na
 
 **Innstillinger** (trykk på skjermen):
 - Lysstyrke
-- Om natten: Vanlig lys / Dimmet / Skjerm av (standard) / Nattklokke (svak klokke og temperatur på svart),
+- Om natten: Vanlig lys / Dimmet / Skjerm av / Nattklokke (standard: svak klokke og temperatur på svart),
   kl. 22–06. Et trykk gir fullt lys i 15 sekunder.
 - Farger (palett) og modus (mørk/lys/auto), sted (søk etter by), kalibrer berøring, nullstill Wi-Fi
 - Nederst: «Laget av Jan Erik (vN)» og «Værdata: MET Norway». vN er programversjonen.

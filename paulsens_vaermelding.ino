@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 10
+#define FW_VERSION 11
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -54,7 +54,7 @@
 // Om natten: vanlig lys, dimmet, skjerm av eller nattklokke (svak klokke på svart)
 enum NightLevel : uint8_t { NIGHT_NORMAL = 0, NIGHT_DIM = 1, NIGHT_OFF = 2, NIGHT_CLOCK = 3 };
 #define NIGHT_LEVEL_COUNT 4
-#define NIGHT_LEVEL_DEFAULT NIGHT_OFF
+#define NIGHT_LEVEL_DEFAULT NIGHT_CLOCK
 #define NIGHT_DIM_BRIGHTNESS 4
 #define NIGHT_CLOCK_BRIGHTNESS 6
 #define TOUCH_X0_DEFAULT 200
@@ -587,7 +587,7 @@ static float feels_like(float temp_c, float wind_ms) {
 }
 
 static void save_prefs() {
-  prefs.putUChar("nightLevel", night_level);
+  prefs.putUChar("nightMode", night_level);  // ny nøkkel i v11, så alle går over til nattklokke
   prefs.putUChar("nightStart", night_start_hour);
   prefs.putUChar("nightEnd", night_end_hour);
   prefs.putUInt("brightness", brightness);
@@ -600,9 +600,7 @@ static void load_prefs() {
   prefs.getString("latitude", LATITUDE_DEFAULT).toCharArray(latitude, sizeof(latitude));
   prefs.getString("longitude", LONGITUDE_DEFAULT).toCharArray(longitude, sizeof(longitude));
   location = prefs.getString("location", LOCATION_DEFAULT);
-  // Eldre versjoner lagret bare av/på («useNightMode»)
-  if (prefs.isKey("nightLevel")) night_level = prefs.getUChar("nightLevel", NIGHT_LEVEL_DEFAULT) % NIGHT_LEVEL_COUNT;
-  else night_level = prefs.getBool("useNightMode", true) ? NIGHT_OFF : NIGHT_NORMAL;
+  night_level = prefs.getUChar("nightMode", NIGHT_LEVEL_DEFAULT) % NIGHT_LEVEL_COUNT;
   night_start_hour = prefs.getUChar("nightStart", NIGHT_START_DEFAULT) % 24;
   night_end_hour = prefs.getUChar("nightEnd", NIGHT_END_DEFAULT) % 24;
   brightness = constrain(prefs.getUInt("brightness", BRIGHTNESS_DEFAULT), BRIGHTNESS_MIN, 255);
