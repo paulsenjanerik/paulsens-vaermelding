@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 8
+#define FW_VERSION 9
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -51,10 +51,12 @@
 #define BRIGHTNESS_MIN 10
 #define NIGHT_START_DEFAULT 22
 #define NIGHT_END_DEFAULT 6
-// Om natten: vanlig lys, dimmet eller skjerm av
-enum NightLevel : uint8_t { NIGHT_NORMAL = 0, NIGHT_DIM = 1, NIGHT_OFF = 2 };
+// Om natten: vanlig lys, dimmet, skjerm av eller nattklokke (svak klokke på svart)
+enum NightLevel : uint8_t { NIGHT_NORMAL = 0, NIGHT_DIM = 1, NIGHT_OFF = 2, NIGHT_CLOCK = 3 };
+#define NIGHT_LEVEL_COUNT 4
 #define NIGHT_LEVEL_DEFAULT NIGHT_OFF
 #define NIGHT_DIM_BRIGHTNESS 4
+#define NIGHT_CLOCK_BRIGHTNESS 6
 #define TOUCH_X0_DEFAULT 200
 #define TOUCH_X1_DEFAULT 3700
 #define TOUCH_Y0_DEFAULT 240
@@ -69,6 +71,10 @@ enum NightLevel : uint8_t { NIGHT_NORMAL = 0, NIGHT_DIM = 1, NIGHT_OFF = 2 };
 #define HTTP_TIMEOUT_MS 15000
 #define NIGHT_WAKE_MS 15000
 #define STALE_MS 1800000UL            // varsle «gamle data» når siste vellykkede henting er over 30 min gammel
+#define ALERTS_INTERVAL_MS (30UL * 60UL * 1000UL)   // farevarsler fra MET
+#define NOWCAST_INTERVAL_MS (5UL * 60UL * 1000UL)   // nedbør fra radar (bare mens skjermen er på)
+#define NOWCAST_MAX_AGE_S (20 * 60)                 // eldre radarvarsel vises ikke
+#define TICKER_MS 4000UL                            // infolinja bytter innhold så ofte
 
 
 // MET krever at User-Agent identifiserer appen og har kontaktinfo (e-post eller nettside).
@@ -79,14 +85,12 @@ enum NightLevel : uint8_t { NIGHT_NORMAL = 0, NIGHT_DIM = 1, NIGHT_OFF = 2 };
 LV_FONT_DECLARE(lv_font_montserrat_latin_12);
 LV_FONT_DECLARE(lv_font_montserrat_latin_14);
 LV_FONT_DECLARE(lv_font_montserrat_latin_16);
-LV_FONT_DECLARE(lv_font_montserrat_latin_42);
 LV_FONT_DECLARE(lv_font_mono_11);
 LV_FONT_DECLARE(lv_font_mono_14);
 LV_FONT_DECLARE(lv_font_mono_bold_16);
 #define FONT_12 (&lv_font_montserrat_latin_12)
 #define FONT_14 (&lv_font_montserrat_latin_14)
 #define FONT_16 (&lv_font_montserrat_latin_16)
-#define FONT_42 (&lv_font_montserrat_latin_42)
 #define FONT_MONO_11 (&lv_font_mono_11)       // Meslo LG Mono (terminalfont)
 #define FONT_MONO_14 (&lv_font_mono_14)
 #define FONT_MONO_B16 (&lv_font_mono_bold_16)
@@ -231,9 +235,6 @@ static const Palette *pal = &PAL_DARK;
 enum ThemeMode : uint8_t { THEME_DARK = 0, THEME_LIGHT = 1, THEME_AUTO = 2 };
 #define THEME_DEFAULT THEME_AUTO
 
-// Trykk øverst (over denne linja) åpner innstillinger, trykk ellers bytter side
-#define TOP_ZONE_PX 40
-
 SPIClass touchscreenSPI = SPIClass(VSPI);
 XPT2046_Touchscreen touchscreen(XPT2046_CS, XPT2046_IRQ);
 uint32_t draw_buf[DRAW_BUF_SIZE / 4];
@@ -318,6 +319,7 @@ struct ForecastStep {
   float precip1;       // mm neste time, NAN = ukjent
   Symbol sym6;         // neste 6 timer
   float tmin6, tmax6;  // °C neste 6 timer, NAN = ukjent
+  float uv;            // UV-indeks ved klar himmel, NAN = ukjent
 };
 
 #define MAX_STEPS 200
@@ -338,7 +340,7 @@ static char dd_opts[MAX_PLACES * 73 + 1];
 // All henting av vær, stedssøk og oppdateringer skjer i en egen FreeRTOS-oppgave, så skjermen
 // svarer på trykk mens den venter på nettet. Oppgaven skriver i egne buffere (steps_new,
 // places_new); hovedløkka kopierer resultatet over når det kommer. LVGL brukes bare fra hovedløkka.
-enum JobType : uint8_t { JOB_WEATHER, JOB_GEOCODE, JOB_OTA, JOB_PRICE };
+enum JobType : uint8_t { JOB_WEATHER, JOB_GEOCODE, JOB_OTA, JOB_ALERTS, JOB_NOWCAST };
 enum JobResult : uint8_t { JR_FAILED, JR_NEW, JR_UNCHANGED };
 struct NetJob {
   JobType type;
@@ -365,14 +367,35 @@ static int32_t ota_checked_day = -1;  // dagnummer for siste nattlige sjekk
 static bool ota_boot_checked = false;
 static uint32_t ota_last_check_ms = 0;
 
-// Strømpriser for i dag (hvakosterstrommen.no, prissone NO2), kr/kWh uten mva., én verdi per time
-#define PRICE_ZONE "NO2"
-#define PRICE_VAT 1.25f
-static float price_new[24], price_now[24];
-static int32_t price_day = -1;          // dagnummer prisene gjelder for (-1 = ingen)
-static int32_t price_req_day = -1;      // dagnummer for pågående henting
-static bool price_in_flight = false;
-static uint32_t next_price_ms = 0;
+// Farevarsel fra MET (MetAlerts) for stedet: det alvorligste som gjelder nå eller innen et døgn
+struct AlertInfo {
+  uint8_t level;        // 0 = ingen, 1 = gult, 2 = oransje, 3 = rødt
+  char name[40];        // «Snø», «Kraftige vindkast» ...
+  time_t start, end;    // UTC
+};
+static AlertInfo alert = {}, alert_new = {};
+static bool alerts_in_flight = false;
+static uint32_t next_alerts_ms = 0;
+
+// Nedbør neste ca. 2 timer fra radar (MET nowcast), 5-minutterssteg. Bare Norge og nærområder.
+#define NOWCAST_MAX 30
+struct Nowcast {
+  int n;
+  time_t t[NOWCAST_MAX];
+  float rate[NOWCAST_MAX];  // mm/t
+  float temp;               // °C nå
+  time_t fetched;           // UTC, 0 = ingen data
+};
+static Nowcast nowcast = {}, nowcast_new = {};
+static bool nowcast_in_flight = false;
+static uint32_t next_nowcast_ms = 0;
+static uint32_t nowcast_off_gen = UINT32_MAX;  // stedsgenerasjon uten radardekning (spør ikke igjen)
+
+// Infolinja (se update_ticker)
+static int cur_start = 0;  // tidssteget som gjelder nå (settes av render_weather)
+enum TickerKind : uint8_t { TK_WIND, TK_SUN, TK_UV, TK_RAIN, TK_ICE, TK_COUNT };
+static uint8_t ticker_kind = TK_WIND;
+static uint32_t ticker_ms = 0;
 
 // ---------- UI ----------
 static lv_obj_t *main_scr;
@@ -384,13 +407,12 @@ static lv_obj_t *lbl_today_feels_like;
 static lv_obj_t *lbl_today_feels_val;   // tallet etter «Føles som», farget etter pluss/minus
 static lv_obj_t *lbl_forecast;
 static lv_obj_t *lbl_status = nullptr;  // liten linje under «føles som»: reservekilde / gamle data / ingen kontakt
-static lv_obj_t *lbl_wind = nullptr;    // vind, på samme plass (vises når statuslinja er tom)
+static lv_obj_t *lbl_ticker = nullptr;  // infolinje på samme plass: vind, sol, UV, radarregn, glatt føre (når statuslinja er tom)
+static lv_obj_t *alert_bar = nullptr;   // farevarsel-stripe over varselboksen
+static lv_obj_t *lbl_alert = nullptr;
 static lv_obj_t *lbl_col_a, *lbl_col_b;  // kolonneoverskrifter over varselboksen (DAG/NATT eller NEDBØR/TEMP)
 static lv_obj_t *box_daily;
 static lv_obj_t *box_hourly;
-static lv_obj_t *box_price;
-static lv_obj_t *bar_price[24];
-static lv_obj_t *lbl_price_now, *lbl_price_range, *lbl_price_axis[5];
 static lv_obj_t *lbl_daily_day[7];
 static lv_obj_t *lbl_daily_night[7];
 static lv_obj_t *lbl_daily_dayt[7];
@@ -414,10 +436,9 @@ static lv_obj_t *theme_dd;
 static lv_obj_t *scheme_dd;
 static lv_obj_t *btn_close_obj;
 
-// Sidene: 0 = værmelding. Flere sider kan legges til (trykk venstre/høyre blar mellom dem).
-#define PAGE_COUNT 1
-static lv_obj_t *pages[PAGE_COUNT];
-static int current_page = 0;
+// Nattklokke: eget lag over alt annet
+static lv_obj_t *night_clock = nullptr;
+static lv_obj_t *lbl_nc_hh, *lbl_nc_mm, *lbl_nc_temp;
 
 // ---------- Værikoner ----------
 // Ikonene er tegn i fontene lv_font_wx_*. Nye ikoner må også legges inn der (se lag_font.py --cps=...).
@@ -580,7 +601,7 @@ static void load_prefs() {
   prefs.getString("longitude", LONGITUDE_DEFAULT).toCharArray(longitude, sizeof(longitude));
   location = prefs.getString("location", LOCATION_DEFAULT);
   // Eldre versjoner lagret bare av/på («useNightMode»)
-  if (prefs.isKey("nightLevel")) night_level = prefs.getUChar("nightLevel", NIGHT_LEVEL_DEFAULT) % 3;
+  if (prefs.isKey("nightLevel")) night_level = prefs.getUChar("nightLevel", NIGHT_LEVEL_DEFAULT) % NIGHT_LEVEL_COUNT;
   else night_level = prefs.getBool("useNightMode", true) ? NIGHT_OFF : NIGHT_NORMAL;
   night_start_hour = prefs.getUChar("nightStart", NIGHT_START_DEFAULT) % 24;
   night_end_hour = prefs.getUChar("nightEnd", NIGHT_END_DEFAULT) % 24;
@@ -599,14 +620,16 @@ void create_settings_window();
 void create_location_dialog();
 void fetch_weather();
 void render_weather();
-static void render_price();
 void check_for_night_mode();
 void run_touch_calibration();
 void run_xkcd();
 String urlencode(const char *str);
-void show_page(int page);
 static void update_status();
 static bool request_ota();
+static void render_alert();
+static void update_ticker(bool advance);
+static void update_night_clock();
+static void show_night_clock(bool on);
 
 static void quiet_restart(const char *why) {
   Serial.printf("Stille omstart: %s\n", why);
@@ -621,7 +644,10 @@ static void update_clock(lv_timer_t *timer) {
   check_for_night_mode();
   update_theme();
   update_status();
+  render_alert();
+  if (millis() - ticker_ms >= TICKER_MS) update_ticker(true);
   if (!time_is_valid()) return;
+  update_night_clock();
 
   time_t now = time(nullptr);
   struct tm lt;
@@ -709,12 +735,16 @@ static void update_theme() {
   rebuild_ui();
 }
 
+static void show_night_clock(bool on);
+
 void activate_night_mode() {
-  set_backlight(night_level == NIGHT_DIM ? NIGHT_DIM_BRIGHTNESS : 0);
+  set_backlight(night_level == NIGHT_DIM ? NIGHT_DIM_BRIGHTNESS : (night_level == NIGHT_CLOCK ? NIGHT_CLOCK_BRIGHTNESS : 0));
+  show_night_clock(night_level == NIGHT_CLOCK);
   night_mode_active = true;
 }
 
 void deactivate_night_mode() {
+  show_night_clock(false);
   set_backlight(brightness);
   night_mode_active = false;
 }
@@ -754,6 +784,7 @@ void touchscreen_read(lv_indev_t *indev, lv_indev_data_t *data) {
 
   if (night_mode_active) {
     // Vekk skjermen i 15 sekunder
+    show_night_clock(false);
     set_backlight(brightness);
     if (temp_screen_wakeup_timer) {
       lv_timer_reset(temp_screen_wakeup_timer);
@@ -907,8 +938,8 @@ void setup() {
 
   // Nettverksoppgaven kjører på kjerne 1 sammen med hovedløkka (samme prioritet, de deler tiden).
   // På kjerne 0 ble lesingen sultet ut av Wi-Fi-oppgavene, og MET-svaret stoppet opp midt i.
-  job_q = xQueueCreate(4, sizeof(NetJob));
-  result_q = xQueueCreate(4, sizeof(NetResult));
+  job_q = xQueueCreate(6, sizeof(NetJob));
+  result_q = xQueueCreate(6, sizeof(NetResult));
   net_mutex = xSemaphoreCreateMutex();
   xTaskCreatePinnedToCore(net_task, "net", 16384, NULL, 1, NULL, 1);
 
@@ -942,13 +973,13 @@ void loop() {
     force_fetch = false;
     fetch_weather();
   }
-  request_price_if_needed();
   if (!ota_boot_checked && millis() > OTA_BOOT_CHECK_MS && step_count > 0) {
     ota_boot_checked = request_ota();
     ota_last_check_ms = millis();
   } else if (ota_boot_checked && !settings_win && millis() - ota_last_check_ms > OTA_INTERVAL_MS && request_ota()) {
     ota_last_check_ms = millis();  // i tillegg til nattsjekken: enheter som aldri slås av får nye versjoner innen noen timer
   }
+  if (step_count > 0) request_extras();  // etter første værmelding, så den kommer først
 
   delay(5);
 }
@@ -980,27 +1011,13 @@ static lv_obj_t *make_forecast_box(lv_obj_t *scr, lv_event_cb_t cb) {
   return box;
 }
 
-void show_page(int page) {
-  current_page = page;
-  for (int i = 0; i < PAGE_COUNT; i++) {
-    if (i == page) lv_obj_clear_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
-  }
-}
-
-// Trykk helt øverst: innstillinger. Trykk på venstre halvdel: forrige side, høyre halvdel: neste side.
-static void page_tap_cb(lv_event_t *e) {
-  lv_point_t p;
-  lv_indev_get_point(lv_indev_active(), &p);
-  if (p.y < TOP_ZONE_PX || PAGE_COUNT == 1) create_settings_window();  // bare én side: hele skjermen gir innstillinger
-  else if (p.x < SCREEN_WIDTH / 2) show_page((current_page + PAGE_COUNT - 1) % PAGE_COUNT);
-  else show_page((current_page + 1) % PAGE_COUNT);
-}
+// Trykk hvor som helst utenfor varselboksen åpner innstillinger
+static void page_tap_cb(lv_event_t *e) { create_settings_window(); }
 
 // DAG/NATT over døgnvarselet, NEDBØR/TEMP over timevarselet
-static void set_column_headers(bool hourly, bool price = false) {
-  lv_label_set_text_static(lbl_col_a, price ? "" : (hourly ? TXT_COL_PRECIP : TXT_COL_DAY));
-  lv_label_set_text_static(lbl_col_b, price ? "" : (hourly ? TXT_COL_TEMP : TXT_COL_NIGHT));
+static void set_column_headers(bool hourly) {
+  lv_label_set_text_static(lbl_col_a, hourly ? TXT_COL_PRECIP : TXT_COL_DAY);
+  lv_label_set_text_static(lbl_col_b, hourly ? TXT_COL_TEMP : TXT_COL_NIGHT);
   // Tallene er farget etter pluss/minus, så overskriftene er nøytrale (unntatt nedbør)
   lv_obj_set_style_text_color(lbl_col_a, lv_color_hex(hourly ? CP_CYAN : CP_SOFT), 0);
   lv_obj_set_style_text_color(lbl_col_b, lv_color_hex(CP_SOFT), 0);
@@ -1017,74 +1034,9 @@ static void daily_cb(lv_event_t *e) {
 
 static void hourly_cb(lv_event_t *e) {
   lv_obj_add_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(lbl_forecast, TXT_PRICE_TITLE);
-  set_column_headers(false, true);
-  render_price();
-  lv_obj_clear_flag(box_price, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void price_cb(lv_event_t *e) {
-  lv_obj_add_flag(box_price, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(lbl_forecast, TXT_SEVEN_DAY);
   set_column_headers(false);
   lv_obj_clear_flag(box_daily, LV_OBJ_FLAG_HIDDEN);
-}
-
-// Dagens strømpris: søyler per time (billig cyan, middels gul, dyr rød), nåværende time med ramme
-static void render_price() {
-  if (!box_price) return;
-  time_t now = time(nullptr);
-  bool have = time_is_valid() && price_day == local_day_number(now);
-  struct tm lt = {};
-  if (have) localtime_r(&now, &lt);
-
-  float lo = INFINITY, hi = -INFINITY;
-  int lo_h = 0, hi_h = 0;
-  for (int h = 0; h < 24 && have; h++) {
-    if (isnan(price_now[h])) continue;
-    if (price_now[h] < lo) { lo = price_now[h]; lo_h = h; }
-    if (price_now[h] > hi) { hi = price_now[h]; hi_h = h; }
-  }
-  have = have && !isinf(lo);
-
-  char buf[48];
-  if (!have) {
-    lv_label_set_text(lbl_price_now, TXT_PRICE_LOADING);
-    lv_obj_set_style_text_color(lbl_price_now, lv_color_hex(CP_DIM), 0);
-    lv_label_set_text(lbl_price_range, "");
-    for (int h = 0; h < 24; h++) lv_obj_add_flag(bar_price[h], LV_OBJ_FLAG_HIDDEN);
-    return;
-  }
-
-  uint32_t cheap = CP_CYAN, mid = CP_YELLOW, dear = pal->temp_plus;
-  const int chart_h = 80;
-  for (int h = 0; h < 24; h++) {
-    lv_obj_t *b = bar_price[h];
-    if (isnan(price_now[h])) {
-      lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
-      continue;
-    }
-    float t = hi > lo ? (price_now[h] - lo) / (hi - lo) : 0.0f;
-    lv_color_t c = t < 0.5f ? lv_color_mix(lv_color_hex(mid), lv_color_hex(cheap), (uint8_t)(t * 2 * 255))
-                            : lv_color_mix(lv_color_hex(dear), lv_color_hex(mid), (uint8_t)((t - 0.5f) * 2 * 255));
-    int bh = 10 + (int)(t * (chart_h - 10));
-    lv_obj_set_size(b, 6, bh);
-    lv_obj_align(b, LV_ALIGN_TOP_LEFT, h * 8 + 1, 50 + chart_h - bh);
-    lv_obj_set_style_bg_color(b, c, 0);
-    lv_obj_set_style_border_width(b, h == lt.tm_hour ? 1 : 0, 0);
-    lv_obj_clear_flag(b, LV_OBJ_FLAG_HIDDEN);
-  }
-
-  float cur = isnan(price_now[lt.tm_hour]) ? lo : price_now[lt.tm_hour];
-  float t = hi > lo ? (cur - lo) / (hi - lo) : 0.0f;
-  lv_color_t cc = t < 0.5f ? lv_color_mix(lv_color_hex(mid), lv_color_hex(cheap), (uint8_t)(t * 2 * 255))
-                           : lv_color_mix(lv_color_hex(dear), lv_color_hex(mid), (uint8_t)((t - 0.5f) * 2 * 255));
-  snprintf(buf, sizeof(buf), TXT_PRICE_NOW " %d " TXT_PRICE_UNIT, (int)lroundf(cur * PRICE_VAT * 100.0f));
-  lv_label_set_text(lbl_price_now, buf);
-  lv_obj_set_style_text_color(lbl_price_now, cc, 0);
-  snprintf(buf, sizeof(buf), TXT_PRICE_LOW " kl %02d: %d\n" TXT_PRICE_HIGH " kl %02d: %d", lo_h, (int)lroundf(lo * PRICE_VAT * 100.0f),
-           hi_h, (int)lroundf(hi * PRICE_VAT * 100.0f));
-  lv_label_set_text(lbl_price_range, buf);
 }
 
 // Toppstripe: tannhjul (viser at et trykk her gir innstillinger) og tittel til venstre,
@@ -1108,14 +1060,6 @@ static lv_obj_t *make_header(lv_obj_t *page, const char *title, lv_obj_t **clock
   lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
   lv_obj_align(bar, LV_ALIGN_TOP_LEFT, 8, 26);
   return t;
-}
-
-// Små piler ytterst til venstre og høyre som viser at et trykk der blar tilbake/fram
-static void make_edge_hints(lv_obj_t *page, int y_center) {
-  for (int i = 0; i < 2; i++) {
-    lv_obj_t *l = make_label(page, FONT_MONO_14, CP_DIM, i == 0 ? "<" : ">");
-    lv_obj_align(l, i == 0 ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, i == 0 ? 0 : 1, y_center - SCREEN_HEIGHT / 2);
-  }
 }
 
 
@@ -1144,25 +1088,19 @@ void create_ui() {
   lv_obj_set_style_bg_grad_dir(main_scr, LV_GRAD_DIR_NONE, 0);
   lv_obj_set_style_bg_opa(main_scr, LV_OPA_COVER, 0);
 
-  // Tre sider oppå hverandre; bare én vises om gangen
-  for (int i = 0; i < PAGE_COUNT; i++) {
-    pages[i] = lv_obj_create(main_scr);
-    lv_obj_remove_style_all(pages[i]);
-    lv_obj_set_size(pages[i], SCREEN_WIDTH, SCREEN_HEIGHT);
-    lv_obj_clear_flag(pages[i], LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(pages[i], LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(pages[i], page_tap_cb, LV_EVENT_CLICKED, NULL);
-  }
-  show_page(0);
-
-  lv_obj_t *scr = pages[0];
+  // Hele skjermen er én side; et trykk utenfor varselboksen åpner innstillinger
+  lv_obj_t *scr = lv_obj_create(main_scr);
+  lv_obj_remove_style_all(scr);
+  lv_obj_set_size(scr, SCREEN_WIDTH, SCREEN_HEIGHT);
+  lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(scr, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(scr, page_tap_cb, LV_EVENT_CLICKED, NULL);
   lv_obj_set_style_bg_color(scr, lv_color_hex(CP_BG), 0);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
   // Toppstripe: tannhjul, "> sted" og klokke
   lbl_place = make_header(scr, "", &lbl_clock);
   set_place_label();
-  if (PAGE_COUNT > 1) make_edge_hints(scr, 76);  // midt i feltet over varselboksen, der trykk blar
 
   // Stort værikon til venstre, temperatur og «føles som» til høyre
   img_today_icon = make_label(scr, FONT_WX_BIG, WXC_CLOUD, WX_GLYPHS[WX_NONE].day);
@@ -1185,8 +1123,8 @@ void create_ui() {
 
   lbl_status = make_label(scr, FONT_MONO_11, CP_DIM, "");
   lv_obj_align(lbl_status, LV_ALIGN_TOP_RIGHT, -16, 102);
-  lbl_wind = make_label(scr, FONT_MONO_14, CP_SOFT, "");
-  lv_obj_align(lbl_wind, LV_ALIGN_TOP_RIGHT, -16, 101);
+  lbl_ticker = make_label(scr, FONT_MONO_14, CP_SOFT, "");
+  lv_obj_align(lbl_ticker, LV_ALIGN_TOP_RIGHT, -16, 101);
 
   // Overskrift over varselboksen
   lbl_forecast = make_label(scr, FONT_MONO_14, CP_MAGENTA, TXT_SEVEN_DAY);
@@ -1227,28 +1165,19 @@ void create_ui() {
   }
   lv_obj_add_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
 
-  box_price = make_forecast_box(scr, price_cb);
-  lbl_price_now = make_label(box_price, FONT_MONO_B16, CP_TEXT, "");
-  lv_obj_align(lbl_price_now, LV_ALIGN_TOP_LEFT, 0, 0);
-  lbl_price_range = make_label(box_price, FONT_MONO_11, CP_SOFT, "");
-  lv_obj_align(lbl_price_range, LV_ALIGN_TOP_LEFT, 0, 22);
-  for (int h = 0; h < 24; h++) {
-    bar_price[h] = lv_obj_create(box_price);
-    lv_obj_remove_style_all(bar_price[h]);
-    lv_obj_clear_flag(bar_price[h], LV_OBJ_FLAG_CLICKABLE);  // trykk går videre til boksen
-    lv_obj_set_style_bg_opa(bar_price[h], LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(bar_price[h], lv_color_hex(CP_TEXT), 0);
-    lv_obj_set_style_border_opa(bar_price[h], LV_OPA_COVER, 0);
-    lv_obj_add_flag(bar_price[h], LV_OBJ_FLAG_HIDDEN);
-  }
-  static const char *const AXIS[5] = { "00", "06", "12", "18", "23" };
-  static const int AXIS_H[5] = { 0, 6, 12, 18, 23 };
-  for (int i = 0; i < 5; i++) {
-    lbl_price_axis[i] = make_label(box_price, FONT_MONO_11, CP_DIM, AXIS[i]);
-    lv_obj_align(lbl_price_axis[i], LV_ALIGN_TOP_LEFT, AXIS_H[i] * 8 - (i == 4 ? 2 : 0), 134);
-  }
-  lv_obj_add_flag(box_price, LV_OBJ_FLAG_HIDDEN);
-  render_price();
+  // Farevarsel: farget stripe over overskriften til varselboksen (skjult når det ikke er noe varsel)
+  alert_bar = lv_obj_create(scr);
+  lv_obj_remove_style_all(alert_bar);
+  lv_obj_set_size(alert_bar, 220, 18);
+  lv_obj_align(alert_bar, LV_ALIGN_TOP_LEFT, 10, 121);
+  lv_obj_set_style_bg_opa(alert_bar, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_hor(alert_bar, 5, 0);
+  lv_obj_clear_flag(alert_bar, LV_OBJ_FLAG_CLICKABLE);
+  lbl_alert = make_label(alert_bar, FONT_MONO_14, 0x000000, "");
+  lv_label_set_long_mode(lbl_alert, LV_LABEL_LONG_DOT);
+  lv_obj_set_width(lbl_alert, 210);
+  lv_obj_align(lbl_alert, LV_ALIGN_LEFT_MID, 0, 0);
+  lv_obj_add_flag(alert_bar, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ---------- Henting fra yr / MET Norway (kjøres i nettverksoppgaven) ----------
@@ -1271,6 +1200,7 @@ static int parse_met_response(Stream &stream, ForecastStep *out) {
   inst["apparent_air_temperature"] = true;
   inst["wind_speed"] = true;
   inst["wind_from_direction"] = true;
+  inst["ultraviolet_index_clear_sky"] = true;
   fd["next_1_hours"]["summary"]["symbol_code"] = true;
   fd["next_1_hours"]["details"]["precipitation_amount"] = true;
   fd["next_6_hours"]["summary"]["symbol_code"] = true;
@@ -1296,6 +1226,7 @@ static int parse_met_response(Stream &stream, ForecastStep *out) {
       s.feels = det["apparent_air_temperature"] | NAN;
       s.wind = det["wind_speed"] | 0.0f;
       s.wind_dir = det["wind_from_direction"] | NAN;
+      s.uv = det["ultraviolet_index_clear_sky"] | NAN;
       s.sym1 = parse_symbol(data["next_1_hours"]["summary"]["symbol_code"]);
       s.precip1 = data["next_1_hours"]["details"]["precipitation_amount"] | NAN;
       s.sym6 = parse_symbol(data["next_6_hours"]["summary"]["symbol_code"]);
@@ -1388,6 +1319,7 @@ static int fetch_open_meteo(double lat, double lon, ForecastStep *out) {
         st.precip1 = (i + 1 < total) ? (pr[i + 1] | NAN) : NAN;
         st.sym6 = st.sym1;  // døgnvarselet velger timen nærmest kl. 12
         st.tmin6 = st.tmax6 = NAN;
+        st.uv = NAN;
         n++;
       }
       Serial.printf("Leste %d tidssteg fra Open-Meteo (reserve)\n", n);
@@ -1508,59 +1440,111 @@ static int geocode_query(const char *q, Place *out) {
   return count;
 }
 
-// ---------- Strømpriser (kjøres i nettverksoppgaven) ----------
-// Svaret er ei liste med ett objekt per time (eller kvarter): leses ett og ett fra strømmen og midles per time.
-// path = «2026/12-07». Returnerer antall timer med pris (0 = feil).
-static int price_query(const char *path, float *out) {
-  if (WiFi.status() != WL_CONNECTED) return 0;
-  char url[96];
-  snprintf(url, sizeof(url), "https://www.hvakosterstrommen.no/api/v1/prices/%s_" PRICE_ZONE ".json", path);
-  WiFiClientSecure client;
+// ---------- Farevarsler og radarvarsel fra MET (kjøres i nettverksoppgaven) ----------
+// Felles oppsett for små MET-svar som leses i ett stykke (med filter, så bare noen få felt lagres)
+static int met_get(HTTPClient &http, WiFiClientSecure &client, const char *url) {
   client.setInsecure();
-  HTTPClient http;
   http.useHTTP10(true);
   http.setTimeout(HTTP_TIMEOUT_MS);
-  http.setUserAgent(APP_USER_AGENT);
-  int hours = 0;
-  if (http.begin(client, url) && http.GET() == HTTP_CODE_OK) {
-    float sum[24] = {};
-    int cnt[24] = {};
-    Stream &stream = json_stream(http);
-    bool ok = stream.find("[");
+  http.setUserAgent(MET_USER_AGENT);
+  if (!http.begin(client, url)) return -1;
+  return http.GET();
+}
+
+// Farevarsler (MetAlerts) for punktet. Velger det alvorligste landvarselet som gjelder nå eller
+// starter innen et døgn; ved likt nivå det som starter først. level = 0 betyr ingen varsler.
+static bool fetch_alerts(double lat, double lon, AlertInfo &out) {
+  char url[128];
+  snprintf(url, sizeof(url), "https://api.met.no/weatherapi/metalerts/2.0/current.json?lat=%.4f&lon=%.4f", lat, lon);
+  WiFiClientSecure client;
+  HTTPClient http;
+  int code = met_get(http, client, url);
+  bool ok = false;
+  out = {};
+  if (code == HTTP_CODE_OK) {
     JsonDocument filter;
-    filter["NOK_per_kWh"] = true;
-    filter["time_start"] = true;
+    JsonObject f = filter["features"][0].to<JsonObject>();
+    f["properties"]["eventAwarenessName"] = true;
+    f["properties"]["riskMatrixColor"] = true;
+    f["properties"]["geographicDomain"] = true;
+    f["when"]["interval"] = true;
     JsonDocument doc;
-    while (ok) {
-      if (deserializeJson(doc, stream, DeserializationOption::Filter(filter))) { ok = false; break; }
-      esp_task_wdt_reset();
-      const char *ts = doc["time_start"] | "";  // «2026-12-07T13:00:00+01:00»
-      if (strlen(ts) >= 13 && !doc["NOK_per_kWh"].isNull()) {
-        int h = atoi(ts + 11);
-        if (h >= 0 && h < 24) {
-          sum[h] += doc["NOK_per_kWh"].as<float>();
-          cnt[h]++;
+    DeserializationError err = deserializeJson(doc, json_stream(http), DeserializationOption::Filter(filter));
+    if (err) {
+      Serial.printf("JSON-feil fra MetAlerts: %s\n", err.c_str());
+    } else {
+      ok = true;
+      time_t now = time(nullptr);
+      for (JsonObject ft : doc["features"].as<JsonArray>()) {
+        JsonObject pr = ft["properties"];
+        if (strcmp(pr["geographicDomain"] | "land", "land") != 0) continue;  // kuling til sjøs o.l.
+        const char *color = pr["riskMatrixColor"] | "";
+        uint8_t level = !strcmp(color, "Red") ? 3 : !strcmp(color, "Orange") ? 2 : !strcmp(color, "Yellow") ? 1 : 0;
+        time_t start = parse_iso_utc(ft["when"]["interval"][0] | "");
+        time_t end = parse_iso_utc(ft["when"]["interval"][1] | "");
+        if (!level || !end || end <= now || start > now + 24 * 3600) continue;
+        if (level > out.level || (level == out.level && start < out.start)) {
+          out.level = level;
+          out.start = start;
+          out.end = end;
+          strlcpy(out.name, pr["eventAwarenessName"] | "", sizeof(out.name));
         }
       }
-      char c;
-      do {
-        if (stream.readBytes(&c, 1) != 1) c = 0;
-      } while (c == ' ' || c == '\n' || c == '\r' || c == '\t');
-      if (c == ']') break;
-      if (c != ',') { ok = false; break; }
-    }
-    if (ok) {
-      for (int h = 0; h < 24; h++) {
-        out[h] = cnt[h] ? sum[h] / cnt[h] : NAN;
-        if (cnt[h]) hours++;
-      }
+      Serial.printf("Farevarsler: nivå %d %s\n", out.level, out.name);
     }
   } else {
-    Serial.println("Henting av strømpriser feilet");
+    Serial.printf("MetAlerts-feil: HTTP %d\n", code);
   }
   http.end();
-  Serial.printf("Strømpriser: %d timer\n", hours);
-  return hours;
+  return ok;
+}
+
+// Nedbør fra radar. JR_UNCHANGED betyr at stedet ikke har radardekning (spør ikke igjen for dette stedet).
+static JobResult fetch_nowcast(double lat, double lon, Nowcast &out) {
+  char url[128];
+  snprintf(url, sizeof(url), "https://api.met.no/weatherapi/nowcast/2.0/complete?lat=%.4f&lon=%.4f", lat, lon);
+  WiFiClientSecure client;
+  HTTPClient http;
+  int code = met_get(http, client, url);
+  JobResult res = JR_FAILED;
+  if (code == HTTP_CODE_OK || code == 203) {
+    JsonDocument filter;
+    filter["properties"]["meta"]["radar_coverage"] = true;
+    JsonObject ts = filter["properties"]["timeseries"][0].to<JsonObject>();
+    ts["time"] = true;
+    ts["data"]["instant"]["details"]["precipitation_rate"] = true;
+    ts["data"]["instant"]["details"]["air_temperature"] = true;
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, json_stream(http), DeserializationOption::Filter(filter));
+    if (err) {
+      Serial.printf("JSON-feil fra nowcast: %s\n", err.c_str());
+    } else if (strcmp(doc["properties"]["meta"]["radar_coverage"] | "", "ok") != 0) {
+      Serial.println("Nowcast: radaren dekker ikke stedet nå");
+      out = {};
+      out.fetched = time(nullptr);  // ingen melding, men ikke en feil
+      res = JR_NEW;
+    } else {
+      out = {};
+      out.temp = NAN;
+      for (JsonObject it : doc["properties"]["timeseries"].as<JsonArray>()) {
+        if (out.n >= NOWCAST_MAX) break;
+        JsonObject det = it["data"]["instant"]["details"];
+        if (out.n == 0) out.temp = det["air_temperature"] | NAN;
+        out.t[out.n] = parse_iso_utc(it["time"] | "");
+        out.rate[out.n] = det["precipitation_rate"] | 0.0f;
+        out.n++;
+      }
+      out.fetched = time(nullptr);
+      res = out.n > 0 ? JR_NEW : JR_FAILED;
+    }
+  } else if (code == 422) {
+    Serial.println("Nowcast: stedet er utenfor dekningsområdet");
+    res = JR_UNCHANGED;
+  } else {
+    Serial.printf("Nowcast-feil: HTTP %d\n", code);
+  }
+  http.end();
+  return res;
 }
 
 // ---------- Oppdatering over nett (kjøres i nettverksoppgaven) ----------
@@ -1658,14 +1642,16 @@ static void net_task(void *) {
       case JOB_OTA:
         r.res = job_ota();
         break;
-      case JOB_PRICE:
-        r.count = price_query(job.query, price_new);
-        r.res = r.count > 0 ? JR_NEW : JR_FAILED;
+      case JOB_ALERTS:
+        r.res = WiFi.status() == WL_CONNECTED && fetch_alerts(job.lat, job.lon, alert_new) ? JR_NEW : JR_FAILED;
+        break;
+      case JOB_NOWCAST:
+        r.res = WiFi.status() == WL_CONNECTED ? fetch_nowcast(job.lat, job.lon, nowcast_new) : JR_FAILED;
         break;
     }
     xSemaphoreGive(net_mutex);
     esp_task_wdt_reset();
-    xQueueSend(result_q, &r, portMAX_DELAY);  // maks tre jobber samtidig, køa har plass til fire
+    xQueueSend(result_q, &r, portMAX_DELAY);  // maks fem jobber samtidig, køa har plass til seks
   }
 }
 
@@ -1737,22 +1723,33 @@ static bool request_ota() {
   return true;
 }
 
-// Henter dagens priser når vi ikke har dem (ved midnatt og etter oppstart). Ved feil prøves det på nytt etter 5 min.
-static void request_price_if_needed() {
-  if (price_in_flight || !time_is_valid() || WiFi.status() != WL_CONNECTED) return;
-  time_t now = time(nullptr);
-  int32_t today = local_day_number(now);
-  if (price_day == today || (int32_t)(millis() - next_price_ms) < 0) return;
-  struct tm lt;
-  localtime_r(&now, &lt);
-  NetJob job = {};
-  job.type = JOB_PRICE;
-  snprintf(job.query, sizeof(job.query), "%04d/%02d-%02d", lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
-  if (!post_job(job)) return;
-  price_in_flight = true;
-  price_req_day = today;
-  next_price_ms = millis() + 5UL * 60UL * 1000UL;
+// Farevarsler hver halvtime, radarvarsel hvert 5. minutt mens skjermen er på
+static void request_extras() {
+  if (WiFi.status() != WL_CONNECTED || !time_is_valid()) return;
+  if (!alerts_in_flight && (int32_t)(millis() - next_alerts_ms) >= 0) {
+    NetJob job = {};
+    job.type = JOB_ALERTS;
+    job.gen = location_gen;
+    job.lat = atof(latitude);
+    job.lon = atof(longitude);
+    if (post_job(job)) alerts_in_flight = true;
+    next_alerts_ms = millis() + ALERTS_INTERVAL_MS;
+  }
+  bool screen_on = !night_mode_active || temp_screen_wakeup_active;
+  if (!nowcast_in_flight && screen_on && nowcast_off_gen != location_gen &&
+      (int32_t)(millis() - next_nowcast_ms) >= 0) {
+    NetJob job = {};
+    job.type = JOB_NOWCAST;
+    job.gen = location_gen;
+    job.lat = atof(latitude);
+    job.lon = atof(longitude);
+    if (post_job(job)) nowcast_in_flight = true;
+    next_nowcast_ms = millis() + NOWCAST_INTERVAL_MS;
+  }
 }
+
+static void render_alert();
+static void update_ticker(bool advance);
 
 static bool restart_pending = false;
 
@@ -1781,13 +1778,18 @@ static void process_net_results() {
         ota_in_flight = false;
         if (r.res == JR_NEW) restart_pending = true;
         break;
-      case JOB_PRICE:
-        price_in_flight = false;
-        if (r.res == JR_NEW) {
-          memcpy(price_now, price_new, sizeof(price_now));
-          price_day = price_req_day;
-          render_price();
-        }
+      case JOB_ALERTS:
+        alerts_in_flight = false;
+        if (r.gen != location_gen) next_alerts_ms = millis();  // nytt sted: hent på nytt
+        else if (r.res == JR_NEW) alert = alert_new;
+        else next_alerts_ms = millis() + RETRY_INTERVAL_MS * 5;  // feil: prøv igjen om 5 min
+        render_alert();
+        break;
+      case JOB_NOWCAST:
+        nowcast_in_flight = false;
+        if (r.gen != location_gen) next_nowcast_ms = millis();
+        else if (r.res == JR_NEW) memcpy(&nowcast, &nowcast_new, sizeof(nowcast));
+        else if (r.res == JR_UNCHANGED) nowcast_off_gen = r.gen;
         break;
     }
   }
@@ -1823,26 +1825,206 @@ static void update_status() {
     lv_label_set_text(lbl_status, buf);
     lv_obj_set_style_text_color(lbl_status, lv_color_hex(color), 0);
   }
-  if (lbl_wind) {
-    if (buf[0]) lv_obj_add_flag(lbl_wind, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_clear_flag(lbl_wind, LV_OBJ_FLAG_HIDDEN);
+  if (lbl_ticker) {
+    if (buf[0]) lv_obj_add_flag(lbl_ticker, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(lbl_ticker, LV_OBJ_FLAG_HIDDEN);
   }
 }
 
-// «Vind 4 m/s SV». Kuling (fra 11 m/s) markeres med varselfargen.
-static void set_wind_label(const ForecastStep &s) {
-  static const char *const DIRS[8] = { "N", "NØ", "Ø", "SØ", "S", "SV", "V", "NV" };
-  char buf[28];
-  int v = (int)lroundf(s.wind);
-  if (v < 1) strlcpy(buf, TXT_WIND_CALM, sizeof(buf));
-  else if (isnan(s.wind_dir)) snprintf(buf, sizeof(buf), "%s %d m/s", TXT_WIND, v);
-  else snprintf(buf, sizeof(buf), "%s %d m/s %s", TXT_WIND, v, DIRS[(int)lroundf(s.wind_dir / 45.0f) & 7]);
-  lv_label_set_text(lbl_wind, buf);
-  lv_obj_set_style_text_color(lbl_wind, lv_color_hex(v >= 11 ? CP_MAGENTA : (v >= 6 ? CP_YELLOW : CP_SOFT)), 0);
+// ---------- Infolinja ----------
+// Bytter hvert 4. sekund mellom det som er aktuelt: vind (alltid), sol, UV, regn fra radar og glatt føre.
+
+// Glatt føre: nedbør rundt null grader, eller nedbør i plussgrader som fryser til, de neste 12 timene
+static bool slippery_ahead() {
+  bool wet_warm = false;
+  for (int i = cur_start; i < step_count && i < cur_start + 12; i++) {
+    const ForecastStep &s = steps[i];
+    bool wet = !isnan(s.precip1) && s.precip1 >= 0.1f;
+    if (wet && s.temp >= -3.0f && s.temp <= 1.0f) return true;
+    if (wet && s.temp > 1.0f) wet_warm = true;
+    if (wet_warm && s.temp <= -0.5f) return true;
+  }
+  return false;
+}
+
+// «Regn om 20 min» / «Tørt om 15 min» fra radarvarselet. false når det ikke er noe å melde.
+static bool nowcast_message(char *buf, size_t len) {
+  const float WET = 0.1f;  // mm/t
+  if (!nowcast.fetched || nowcast.n == 0 || !time_is_valid()) return false;
+  time_t now = time(nullptr);
+  if (now - nowcast.fetched > NOWCAST_MAX_AGE_S) return false;
+  int i0 = 0;
+  while (i0 < nowcast.n - 1 && nowcast.t[i0] + 300 <= now) i0++;
+  float temp = !isnan(nowcast.temp) ? nowcast.temp : (step_count ? steps[cur_start].temp : 5.0f);
+  const char *word = temp <= 0.0f ? TXT_PRECIP_SNOW : (temp <= 1.5f ? TXT_PRECIP_SLEET : TXT_PRECIP_RAIN);
+  bool wet_now = nowcast.rate[i0] >= WET;
+  for (int j = i0 + 1; j < nowcast.n; j++) {
+    bool wet = nowcast.rate[j] >= WET;
+    // Opphold må vare minst to steg (10 min) for å meldes
+    if (wet_now && !wet && (j + 1 >= nowcast.n || nowcast.rate[j + 1] < WET)) {
+      snprintf(buf, len, TXT_DRY_IN, max(5, (int)((nowcast.t[j] - now) / 60 + 4) / 5 * 5));
+      return true;
+    }
+    if (!wet_now && wet) {
+      snprintf(buf, len, TXT_PRECIP_IN, word, max(5, (int)((nowcast.t[j] - now) / 60 + 4) / 5 * 5));
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool ticker_text(uint8_t kind, char *buf, size_t len, uint32_t &color) {
+  if (step_count == 0) return false;
+  const ForecastStep &cur = steps[cur_start];
+  switch (kind) {
+    case TK_WIND: {  // «Vind 4 m/s SV». Kuling (fra 11 m/s) markeres med varselfargen.
+      static const char *const DIRS[8] = { "N", "NØ", "Ø", "SØ", "S", "SV", "V", "NV" };
+      int v = (int)lroundf(cur.wind);
+      if (v < 1) strlcpy(buf, TXT_WIND_CALM, len);
+      else if (isnan(cur.wind_dir)) snprintf(buf, len, "%s %d m/s", TXT_WIND, v);
+      else snprintf(buf, len, "%s %d m/s %s", TXT_WIND, v, DIRS[(int)lroundf(cur.wind_dir / 45.0f) & 7]);
+      color = v >= 11 ? CP_MAGENTA : (v >= 6 ? CP_YELLOW : CP_SOFT);
+      return true;
+    }
+    case TK_SUN: {
+      if (!time_is_valid()) return false;
+      time_t now = time(nullptr), rise, set;
+      int r = sun_times(now, atof(latitude), atof(longitude), rise, set);
+      if (r == 0) strlcpy(buf, TXT_POLAR_NIGHT, len);
+      else if (r == 2) strlcpy(buf, TXT_MIDNIGHT_SUN, len);
+      else {
+        struct tm a, b;
+        localtime_r(&rise, &a);
+        localtime_r(&set, &b);
+        snprintf(buf, len, TXT_SUN, a.tm_hour, a.tm_min, b.tm_hour, b.tm_min);
+      }
+      color = pal->wx[WC_SUN];
+      return true;
+    }
+    case TK_UV: {  // bare når det er verdt å tenke på solkrem (3 eller mer)
+      if (isnan(cur.uv) || lroundf(cur.uv) < 3) return false;
+      int v = (int)lroundf(cur.uv);
+      snprintf(buf, len, TXT_UV, v);
+      color = v >= 6 ? CP_MAGENTA : CP_YELLOW;
+      return true;
+    }
+    case TK_RAIN:
+      color = CP_CYAN;
+      return nowcast_message(buf, len);
+    case TK_ICE:
+      if (!slippery_ahead()) return false;
+      strlcpy(buf, TXT_ICE, len);
+      color = pal->temp_minus;
+      return true;
+  }
+  return false;
+}
+
+// advance = gå videre til neste aktuelle linje; ellers oppdateres den som vises
+static void update_ticker(bool advance) {
+  if (!lbl_ticker) return;
+  char buf[40] = "";
+  uint32_t color = CP_SOFT;
+  bool found = false;
+  for (int i = advance ? 1 : 0; i <= TK_COUNT && !found; i++) {
+    uint8_t k = (ticker_kind + i) % TK_COUNT;
+    if (ticker_text(k, buf, sizeof(buf), color)) {
+      ticker_kind = k;
+      found = true;
+    }
+  }
+  if (!found) buf[0] = '\0';
+  if (strcmp(lv_label_get_text(lbl_ticker), buf) != 0) lv_label_set_text(lbl_ticker, buf);
+  lv_obj_set_style_text_color(lbl_ticker, lv_color_hex(color), 0);
+  ticker_ms = millis();
+}
+
+// ---------- Farevarsel ----------
+// Stripa erstatter overskriften over varselboksen så lenge varselet gjelder
+static void render_alert() {
+  if (!alert_bar) return;
+  char buf[96] = "";
+  time_t now = time(nullptr);
+  bool show = alert.level > 0 && time_is_valid() && now < alert.end;
+  if (show) {
+    static const char *const LEVELS[4] = { "", TXT_ALERT_YELLOW, TXT_ALERT_ORANGE, TXT_ALERT_RED };
+    if (alert.start <= now) {
+      snprintf(buf, sizeof(buf), TXT_ALERT_NOW, LEVELS[alert.level], alert.name);
+    } else if (local_day_number(alert.start) == local_day_number(now)) {
+      struct tm lt;
+      localtime_r(&alert.start, &lt);
+      snprintf(buf, sizeof(buf), TXT_ALERT_AT, LEVELS[alert.level], lt.tm_hour, alert.name);
+    } else {
+      snprintf(buf, sizeof(buf), TXT_ALERT_TOMORROW, LEVELS[alert.level], alert.name);
+    }
+  }
+  bool was_shown = !lv_obj_has_flag(alert_bar, LV_OBJ_FLAG_HIDDEN);
+  if (show == was_shown && strcmp(lv_label_get_text(lbl_alert), buf) == 0) return;
+  lv_label_set_text(lbl_alert, buf);
+  // Fast farge etter nivå (som hos yr), uavhengig av fargetema
+  static const uint32_t BG[4] = { 0, 0xffd400, 0xff8c00, 0xd50000 };
+  lv_obj_set_style_bg_color(alert_bar, lv_color_hex(BG[alert.level & 3]), 0);
+  lv_obj_set_style_text_color(lbl_alert, lv_color_hex(alert.level == 3 ? 0xffffff : 0x000000), 0);
+  lv_obj_t *covered[3] = { lbl_forecast, lbl_col_a, lbl_col_b };
+  for (lv_obj_t *o : covered) {
+    if (show) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+  }
+  if (show) lv_obj_clear_flag(alert_bar, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(alert_bar, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ---------- Nattklokke ----------
+// Stor, svak klokke og temperaturen på svart bakgrunn, i eget lag over alt annet
+#define NIGHT_CLOCK_COLOR 0xffb347
+#define NIGHT_TEMP_COLOR 0xa07a40
+static void update_night_clock() {
+  if (!night_clock || lv_obj_has_flag(night_clock, LV_OBJ_FLAG_HIDDEN) || !time_is_valid()) return;
+  time_t now = time(nullptr);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  char buf[12];
+  snprintf(buf, sizeof(buf), "%02d", lt.tm_hour);
+  lv_label_set_text(lbl_nc_hh, buf);
+  snprintf(buf, sizeof(buf), "%02d", lt.tm_min);
+  lv_label_set_text(lbl_nc_mm, buf);
+  if (step_count > 0) format_temp(buf, sizeof(buf), steps[cur_start].temp);
+  else buf[0] = '\0';
+  lv_label_set_text(lbl_nc_temp, buf);
+}
+
+static void show_night_clock(bool on) {
+  if (on && !night_clock) {
+    night_clock = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(night_clock);
+    lv_obj_set_size(night_clock, SCREEN_WIDTH, SCREEN_HEIGHT);
+    lv_obj_set_style_bg_color(night_clock, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(night_clock, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(night_clock, LV_OBJ_FLAG_CLICKABLE);
+    // Den store fonten har ikke kolon: timer og minutter i hver sin label, to prikker imellom
+    lbl_nc_hh = make_label(night_clock, FONT_MONO_B40, NIGHT_CLOCK_COLOR, "");
+    lv_obj_align(lbl_nc_hh, LV_ALIGN_RIGHT_MID, -(SCREEN_WIDTH / 2 + 8), -20);
+    lbl_nc_mm = make_label(night_clock, FONT_MONO_B40, NIGHT_CLOCK_COLOR, "");
+    lv_obj_align(lbl_nc_mm, LV_ALIGN_LEFT_MID, SCREEN_WIDTH / 2 + 8, -20);
+    for (int i = 0; i < 2; i++) {
+      lv_obj_t *dot = lv_obj_create(night_clock);
+      lv_obj_remove_style_all(dot);
+      lv_obj_set_size(dot, 5, 5);
+      lv_obj_set_style_bg_color(dot, lv_color_hex(NIGHT_CLOCK_COLOR), 0);
+      lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+      lv_obj_align(dot, LV_ALIGN_CENTER, 0, i == 0 ? -27 : -13);
+    }
+    lbl_nc_temp = make_label(night_clock, FONT_MONO_B16, NIGHT_TEMP_COLOR, "");
+    lv_obj_align(lbl_nc_temp, LV_ALIGN_CENTER, 0, 24);
+  }
+  if (!night_clock) return;
+  bool shown = !lv_obj_has_flag(night_clock, LV_OBJ_FLAG_HIDDEN);
+  if (on && !shown) lv_obj_clear_flag(night_clock, LV_OBJ_FLAG_HIDDEN);
+  if (!on && shown) lv_obj_add_flag(night_clock, LV_OBJ_FLAG_HIDDEN);
+  if (on) update_night_clock();
 }
 
 void render_weather() {
-  render_price();  // klokketimen har kanskje skiftet
   if (step_count == 0) return;
 
   time_t now = time(nullptr);
@@ -1868,7 +2050,8 @@ void render_weather() {
   set_temp_label(lbl_today_temp, cur.temp, false);
   lv_label_set_text(lbl_today_feels_like, TXT_FEELS_LIKE " ");
   set_temp_label(lbl_today_feels_val, isnan(cur.feels) ? feels_like(cur.temp, cur.wind) : cur.feels);
-  set_wind_label(cur);
+  cur_start = start;
+  update_ticker(false);
   set_wx_icon(img_today_icon, sym_now);
 
   // --- Timevarsel ---
@@ -1979,6 +2162,7 @@ void render_weather() {
     lv_obj_clear_flag(img_daily[d], LV_OBJ_FLAG_HIDDEN);
     set_wx_icon(img_daily[d], sym, d > 0);
   }
+  render_alert();
 }
 
 // ---------- Stedssøk ----------
@@ -2060,8 +2244,12 @@ static void location_save_event_cb(lv_event_t *e) {
   lv_label_set_text(lbl_today_temp, TXT_TEMP_PLACEHOLDER);
   lv_obj_set_style_text_color(lbl_today_temp, lv_color_hex(CP_TEXT), 0);
   lv_label_set_text(lbl_today_feels_val, "");
-  lv_label_set_text(lbl_wind, "");
+  lv_label_set_text(lbl_ticker, "");
   set_wx_icon(img_today_icon, { WX_NONE, false });
+  alert = {};
+  nowcast = {};
+  next_alerts_ms = next_nowcast_ms = millis();
+  render_alert();
   force_fetch = true;
   close_location_dialog();
 }
@@ -2193,6 +2381,39 @@ static void reset_wifi_event_handler(lv_event_t *e) {
 
   lv_obj_add_event_cb(btn_yes, reset_confirm_yes_cb, LV_EVENT_CLICKED, mbox);
   lv_obj_add_event_cb(btn_no, reset_confirm_no_cb, LV_EVENT_CLICKED, mbox);
+}
+
+// «Om»: det man trenger når noen skal hjelpe over telefon
+static void about_event_cb(lv_event_t *e) {
+  char last[32];
+  if (!last_ok_ms) {
+    strlcpy(last, TXT_ABOUT_NEVER, sizeof(last));
+  } else if (time_is_valid()) {
+    time_t t = time(nullptr) - (time_t)((millis() - last_ok_ms) / 1000);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    snprintf(last, sizeof(last), "kl. %02d:%02d (%s)", lt.tm_hour, lt.tm_min, data_source == SRC_OPEN_METEO ? "Open-Meteo" : "yr");
+  } else {
+    snprintf(last, sizeof(last), TXT_ABOUT_MIN_AGO, (unsigned)((millis() - last_ok_ms) / 60000));
+  }
+  int rssi = WiFi.RSSI();
+  const char *signal = WiFi.status() != WL_CONNECTED ? TXT_ABOUT_NO_WIFI
+                       : rssi >= -60 ? TXT_ABOUT_GOOD : (rssi >= -70 ? TXT_ABOUT_OK : TXT_ABOUT_WEAK);
+  uint32_t up = millis() / 60000;  // minutter (millis() går rundt etter 49 dager, men enheten starter på nytt hver natt)
+  char text[320];
+  snprintf(text, sizeof(text), TXT_ABOUT_FMT, FW_VERSION, WiFi.SSID().c_str(), signal, rssi,
+           WiFi.localIP().toString().c_str(), (unsigned)(up / 1440), (unsigned)(up / 60 % 24), (unsigned)(up % 60),
+           last, (unsigned)(ESP.getFreeHeap() / 1024));
+
+  lv_obj_t *mbox = lv_msgbox_create(lv_scr_act());
+  lv_obj_t *title = lv_msgbox_add_title(mbox, TXT_ABOUT_TITLE);
+  lv_obj_set_style_margin_left(title, 10, 0);
+  lv_obj_set_style_text_font(title, FONT_16, 0);
+  lv_obj_t *body = lv_msgbox_add_text(mbox, text);
+  lv_obj_set_style_text_font(body, FONT_12, 0);
+  lv_msgbox_add_close_button(mbox);
+  lv_obj_set_width(mbox, 230);
+  lv_obj_center(mbox);
 }
 
 static void change_location_event_cb(lv_event_t *e) {
@@ -2346,10 +2567,15 @@ void create_settings_window() {
   lv_obj_set_style_bg_color(btn_reset, lv_palette_darken(LV_PALETTE_RED, 1), LV_PART_MAIN | LV_STATE_PRESSED);
   lv_obj_align_to(btn_reset, btn_cal, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
 
-  // Signatur, kreditering av værdata (kreves av MET, CC BY 4.0), versjon og Lukk
+  // Signatur, kreditering av værdata (kreves av MET, CC BY 4.0), versjon og Lukk.
+  // Teksten er understreket og kan trykkes på: viser «Om» (Wi-Fi, versjon, siste henting).
   char credits[80];
   snprintf(credits, sizeof(credits), "%s (v%d)\n%s", TXT_MADE_BY, FW_VERSION, TXT_DATA_CREDIT);
-  lv_obj_t *lbl_made_by = make_label(cont, FONT_12, CP_DIM, credits);
+  lv_obj_t *lbl_made_by = make_label(cont, FONT_12, CP_SOFT, credits);
+  lv_obj_set_style_text_decor(lbl_made_by, LV_TEXT_DECOR_UNDERLINE, 0);
+  lv_obj_add_flag(lbl_made_by, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ext_click_area(lbl_made_by, 8);
+  lv_obj_add_event_cb(lbl_made_by, about_event_cb, LV_EVENT_CLICKED, NULL);
   lv_obj_align(lbl_made_by, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
   btn_close_obj = make_settings_button(cont, TXT_CLOSE, 60, settings_event_handler);

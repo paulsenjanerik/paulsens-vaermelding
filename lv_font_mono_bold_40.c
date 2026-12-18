@@ -262,7 +262,7 @@ static const lv_font_fmt_txt_dsc_t font_dsc = {
     .kern_scale = 0, .cmap_num = 1, .bpp = 4, .kern_classes = 0, .bitmap_format = 0,
 };
 
-extern const lv_font_t lv_font_montserrat_latin_42;
+// Ingen reservefont: brukes bare til tall, minus og ° (som alle finnes her)
 
 const lv_font_t lv_font_mono_bold_40 = {
     .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,
@@ -273,6 +273,6 @@ const lv_font_t lv_font_mono_bold_40 = {
     .underline_position = -1,
     .underline_thickness = 1,
     .dsc = &font_dsc,
-    .fallback = &lv_font_montserrat_latin_42,
+    .fallback = NULL,
     .user_data = NULL,
 };

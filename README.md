@@ -4,7 +4,16 @@ Værstasjon for ESP32 «Cheap Yellow Display» (CYD, 2,8" ILI9341 240x320 med XP
 Laget av Jan Erik til familien Paulsen (jul 2026).
 
 Viser vær fra **yr / MET Norway** (api.met.no) for valgt sted: temperatur (rød for pluss, blå for minus),
-«føles som», vind med retning, værikon, og et 7-dagers varsel eller timevarsel (trykk på boksen for å bytte).
+«føles som», værikon, og et 7-dagers varsel eller timevarsel (trykk på boksen for å bytte).
+
+Under «føles som» går en **infolinje** som bytter hvert 4. sekund mellom det som er aktuelt:
+vind med retning (alltid), soloppgang/solnedgang, UV-indeks (når den er 3 eller mer), regn fra radar
+(«Regn om 20 min» / «Tørt om 15 min», MET nowcast, bare i Norge) og «Glatt føre!» (nedbør rundt 0 °C
+eller nedbør som fryser til de neste 12 timene).
+
+**Farevarsler** fra MET (MetAlerts) vises som en gul, oransje eller rød stripe over varselboksen, f.eks.
+«Gult farevarsel: Snø» eller «Oransje farevarsel kl. 14: Kraftige vindkast». Bare landvarsler for stedet,
+som gjelder nå eller starter innen et døgn. Hentes hver halvtime.
 
 Utseende: terminal/neon med monospace-skrift. Seks fargetemaer fra kjente webpaletter, hver med mørk og lys
 variant: **Cyberpunk**, **Catppuccin** (Mocha/Latte), **Nord**, **Tokyo Night** (Night/Day),
@@ -23,12 +32,14 @@ Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; na
 
 **Innstillinger** (trykk på skjermen):
 - Lysstyrke
-- Om natten: Vanlig lys / Dimmet / Skjerm av (standard, kl. 22–06). Et trykk gir fullt lys i 15 sekunder.
+- Om natten: Vanlig lys / Dimmet / Skjerm av (standard) / Nattklokke (svak klokke og temperatur på svart),
+  kl. 22–06. Et trykk gir fullt lys i 15 sekunder.
 - Farger (palett) og modus (mørk/lys/auto), sted (søk etter by), kalibrer berøring, nullstill Wi-Fi
 - Nederst: «Laget av Jan Erik (vN)» og «Værdata: MET Norway». vN er programversjonen.
+  **Trykk på teksten** for «Om»: Wi-Fi-nett og signal, IP-adresse, hvor lenge den har stått på,
+  siste værdata og ledig minne. Nyttig når noen skal hjelpe over telefon.
 
-**Trykk på varselboksen** for å bla: 7 dager → time for time → strøm i dag → 7 dager.
-Strømprisene (øre/kWh inkl. 25 % mva, prisområde NO2) hentes fra hvakosterstrommen.no.
+**Trykk på varselboksen** for å bla: 7 dager ↔ time for time.
 
 **Easter egg:** hold fingeren på værskjermen i 3 sekunder for en tilfeldig xkcd-stripe
 (trykk for alt-teksten, trykk igjen for å gå tilbake).
@@ -60,7 +71,7 @@ og ESP32 sjekker SHA-256 for programmet før det tas i bruk. Feiler noe, kjører
 
 - Arduino IDE / arduino-cli, ESP32-kjerne **esp32:esp32 2.0.17**
 - Kortet: «ESP32 Dev Module», **Partition Scheme: Minimal SPIFFS (1.9MB APP with OTA)**.
-  Huge APP har ikke plass til to programmer, og da virker ikke OTA. Programmet er ca. 1,7 MB av 1,9 MB.
+  Huge APP har ikke plass til to programmer, og da virker ikke OTA. Programmet er ca. 1,55 MB av 1,9 MB.
 - Biblioteker: lvgl 9.2.2, TFT_eSPI 2.5.43, XPT2046_Touchscreen 1.4, WiFiManager 2.0.17, ArduinoJson 7.4.1
 - TFT_eSPI må være satt opp for CYD (`ILI9341_2_DRIVER`) i `libraries/TFT_eSPI/User_Setup.h`.
 - `wm_strings_no.h` må også kopieres til `libraries/WiFiManager/` (`build_opt.h` peker på den).
@@ -93,6 +104,8 @@ Med USB-kabel (ny enhet): `.\last_opp.ps1 COM5`. Får du «Could not open COM5»
 
 - **Værdata:** `api.met.no/weatherapi/locationforecast/2.0/complete`, hvert 10. minutt, med `If-Modified-Since`.
   MET krever User-Agent med kontaktinfo (`MET_USER_AGENT`).
+- **Farevarsler:** `metalerts/2.0/current.json?lat=&lon=` hver 30. min. **Radar:** `nowcast/2.0/complete`
+  hvert 5. min mens skjermen er på (svarer 422 utenfor dekning; da spørres det ikke mer for det stedet).
 - **Stedssøk:** Open-Meteo geocoding (`language=nb`). **Tid:** NTP med norsk tidssone.
 - Pinner: berøring IRQ 36, MOSI 32, MISO 39, CLK 25, CS 33. Bakgrunnslys på pinne 21.
 

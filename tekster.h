@@ -25,18 +25,32 @@
 #define TXT_WIND               "Vind"
 #define TXT_WIND_CALM          "Vindstille"
 #define TXT_TODAY             "I dag"
-#define TXT_PRICE_TITLE        "// STRØM I DAG"
-#define TXT_PRICE_LOADING      "Henter priser..."
-#define TXT_PRICE_NOW          "Nå"
-#define TXT_PRICE_UNIT         "øre/kWh"  // inkl. mva.
-#define TXT_PRICE_LOW          "Lavest"
-#define TXT_PRICE_HIGH         "høyest"
 #define TXT_NOW                "Nå"
+
+// Infolinja under «Føles som» (bytter hvert 4. sekund)
+#define TXT_SUN                "Sol %02d:%02d–%02d:%02d"
+#define TXT_POLAR_NIGHT        "Mørketid"
+#define TXT_MIDNIGHT_SUN       "Midnattssol"
+#define TXT_UV                 "UV-indeks %d"
+#define TXT_PRECIP_IN          "%s om %d min"   // «Regn om 20 min»
+#define TXT_PRECIP_RAIN        "Regn"
+#define TXT_PRECIP_SLEET       "Sludd"
+#define TXT_PRECIP_SNOW        "Snø"
+#define TXT_DRY_IN             "Tørt om %d min"
+#define TXT_ICE                "Glatt føre!"
+
+// Farevarsel fra MET (stripe over varselboksen)
+#define TXT_ALERT_YELLOW       "Gult"
+#define TXT_ALERT_ORANGE       "Oransje"
+#define TXT_ALERT_RED          "Rødt"
+#define TXT_ALERT_NOW          "%s farevarsel: %s"
+#define TXT_ALERT_AT           "%s farevarsel kl. %02d: %s"
+#define TXT_ALERT_TOMORROW     "%s farevarsel i morgen: %s"
 
 #define TXT_SETTINGS_TITLE     APP_NAME
 #define TXT_BRIGHTNESS         "Lysstyrke:"
 #define TXT_NIGHT_MODE         "Om natten:"
-#define TXT_NIGHT_OPTIONS      "Vanlig lys\nDimmet\nSkjerm av"  // rekkefølge = NightLevel
+#define TXT_NIGHT_OPTIONS      "Vanlig lys\nDimmet\nSkjerm av\nNattklokke"  // rekkefølge = NightLevel
 #define TXT_NIGHT_FROM         "Fra kl."
 #define TXT_NIGHT_TO           "til"
 #define TXT_THEME              "Modus:"
@@ -50,6 +64,24 @@
 #define TXT_CLOSE              "Lukk"
 #define TXT_MADE_BY            "Laget av Jan Erik"
 #define TXT_DATA_CREDIT        "Værdata: MET Norway"
+
+// «Om» (trykk på «Laget av Jan Erik» i innstillinger)
+#define TXT_ABOUT_TITLE        "Om"
+#define TXT_ABOUT_FMT \
+  "Paulsens værmelding v%d\n\n" \
+  "Wi-Fi: %s\n" \
+  "Signal: %s (%d dBm)\n" \
+  "IP-adresse: %s\n" \
+  "Påslått: %u d %u t %u min\n" \
+  "Siste værdata: %s\n" \
+  "Ledig minne: %u KB\n\n" \
+  "Værdata: MET Norway (CC BY 4.0)"
+#define TXT_ABOUT_GOOD         "godt"
+#define TXT_ABOUT_OK           "middels"
+#define TXT_ABOUT_WEAK         "svakt"
+#define TXT_ABOUT_NO_WIFI      "ikke tilkoblet"
+#define TXT_ABOUT_NEVER        "ingen ennå"
+#define TXT_ABOUT_MIN_AGO      "for %u min siden"
 
 #define TXT_CHANGE_LOCATION    "Endre sted"
 #define TXT_CITY               "By:"
