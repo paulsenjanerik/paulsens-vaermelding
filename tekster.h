@@ -11,7 +11,7 @@
 #define TXT_TEMP_PLACEHOLDER   "--°"
 #define TXT_FEELS_LIKE         "Føles som"
 #define TXT_SEVEN_DAY          "// 7 DAGER"
-#define TXT_HOURLY             "// TIMEVARSEL"
+#define TXT_HOURLY             "// TIMER"  // kort, så den ikke går inn i NEDBØR til høyre
 #define TXT_FETCHING           "Henter vær..."
 #define TXT_NO_CONTACT         "Ingen kontakt"
 #define TXT_STATUS_RETRY       "prøver igjen..."
@@ -56,7 +56,7 @@
 #define TXT_THEME              "Modus:"
 #define TXT_THEME_OPTIONS      "Mørk\nLys\nAuto (sol)"
 #define TXT_SCHEME             "Farger:"
-#define TXT_SCHEME_OPTIONS     "Cyberpunk\nCatppuccin\nNord\nTokyo Night\nGruvbox\nSolarized"  // rekkefølge = SCHEMES
+#define TXT_SCHEME_OPTIONS     "Gruvbox\nCatppuccin\nNord\nTokyo Night\nSolarized\nCyberpunk"  // rekkefølge = SCHEMES
 #define TXT_LOCATION           "Sted:"
 #define TXT_BTN_LOCATION       "Endre sted"
 #define TXT_BTN_RESET_WIFI     "Nullstill Wi-Fi"

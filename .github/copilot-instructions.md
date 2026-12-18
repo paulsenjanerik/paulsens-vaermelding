@@ -21,7 +21,7 @@ hos andre uten vedlikehold. **Robusthet og enkelhet går foran nye funksjoner.**
 - `wm_strings_no.h` må også ligge i `libraries/WiFiManager/` (`build_opt.h` peker på den).
 
 ## Publisere ny versjon (OTA)
-1. Øk `#define FW_VERSION` i `paulsens_vaermelding.ino` (nå: 9).
+1. Øk `#define FW_VERSION` i `paulsens_vaermelding.ino` (nå: 10).
 2. `.\publiser.ps1 "Hva er nytt"`. Skriptet kompilerer, committer, pusher og lager GitHub-release `vN`
    med `firmware.bin` + `version.txt`.
 Enhetene sjekker `https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/version.txt`
@@ -39,7 +39,7 @@ Testet ende til ende v1 → v2 den 2026-12-06.
   må kalle `feed_wdt()`; i nettverksoppgaven brukes `esp_task_wdt_reset()`.
 - **Stille omstart** (`quiet_restart`): `RTC_NOINIT`-flagg gjør at neste oppstart holder skjermen mørk
   til klokka er kjent og ikke åpner Wi-Fi-portalen. Brukes kl. 04 hver natt og etter OTA.
-- Tema: palettene `PAL_*` samles i `SCHEMES` (mørk + lys per palett); `color_scheme` og `theme_mode` (Mørk/Lys/Auto
+- Tema (pref-nøkkel `colors`, 0 = Gruvbox): palettene `PAL_*` samles i `SCHEMES` (mørk + lys per palett); `color_scheme` og `theme_mode` (Mørk/Lys/Auto
   følger `sun_times`) velger `wanted_palette()`. Temperaturer farges med `temp_color()` (gradient).
 - Nattmodus: `night_level` = Vanlig / Dimmet (`NIGHT_DIM_BRIGHTNESS` = 4) / Skjerm av / Nattklokke
   (`NIGHT_CLOCK_BRIGHTNESS` = 6, eget objekt på `lv_layer_top()`).

@@ -16,8 +16,8 @@ eller nedbør som fryser til de neste 12 timene).
 som gjelder nå eller starter innen et døgn. Hentes hver halvtime.
 
 Utseende: terminal/neon med monospace-skrift. Seks fargetemaer fra kjente webpaletter, hver med mørk og lys
-variant: **Cyberpunk**, **Catppuccin** (Mocha/Latte), **Nord**, **Tokyo Night** (Night/Day),
-**Gruvbox** (standard) og **Solarized**. «Modus» velger Mørk, Lys eller Auto (lys mens sola er oppe).
+variant: **Gruvbox** (standard), **Catppuccin** (Mocha/Latte), **Nord**, **Tokyo Night** (Night/Day),
+**Solarized** og **Cyberpunk**. «Modus» velger Mørk, Lys eller Auto (lys mens sola er oppe).
 Paletter ligger i `PAL_*` og tabellen `SCHEMES` i `paulsens_vaermelding.ino`; navnene i `TXT_SCHEME_OPTIONS`
 (`tekster.h`) må ha samme rekkefølge som `SCHEMES`. Temperaturer farges i en gradient
 (lilla – blå under 0°, gul-oransje – rød over 0°), helgedager er uthevet og kraftig vind/nedbør får varselfarge.

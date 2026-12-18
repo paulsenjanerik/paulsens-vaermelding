@@ -23,7 +23,7 @@
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 9
+#define FW_VERSION 10
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -208,16 +208,16 @@ struct Scheme {
   const Palette *dark, *light;
 };
 static const Scheme SCHEMES[] = {
-  { &PAL_DARK, &PAL_LIGHT },  // Cyberpunk (standard)
+  { &PAL_GRUVBOX_DARK, &PAL_GRUVBOX_LIGHT },  // Gruvbox (standard, først i lista)
   { &PAL_CATPPUCCIN_DARK, &PAL_CATPPUCCIN_LIGHT },
   { &PAL_NORD_DARK, &PAL_NORD_LIGHT },
   { &PAL_TOKYO_DARK, &PAL_TOKYO_LIGHT },
-  { &PAL_GRUVBOX_DARK, &PAL_GRUVBOX_LIGHT },
   { &PAL_SOLAR_DARK, &PAL_SOLAR_LIGHT },
+  { &PAL_DARK, &PAL_LIGHT },  // Cyberpunk
 };
 #define SCHEME_COUNT (int)(sizeof(SCHEMES) / sizeof(SCHEMES[0]))
 
-static const Palette *pal = &PAL_DARK;
+static const Palette *pal = &PAL_GRUVBOX_DARK;
 
 #define CP_BG (pal->bg)
 #define CP_PANEL (pal->panel)
@@ -243,7 +243,7 @@ uint32_t draw_buf[DRAW_BUF_SIZE / 4];
 static Preferences prefs;
 static uint8_t night_level = NIGHT_LEVEL_DEFAULT;
 static uint8_t theme_mode = THEME_DEFAULT;
-static uint8_t color_scheme = 4;  // indeks i SCHEMES (4 = Gruvbox, standard)
+static uint8_t color_scheme = 0;  // indeks i SCHEMES (0 = Gruvbox, standard)
 static uint8_t night_start_hour = NIGHT_START_DEFAULT;
 static uint8_t night_end_hour = NIGHT_END_DEFAULT;
 static uint32_t brightness = BRIGHTNESS_DEFAULT;
@@ -592,7 +592,7 @@ static void save_prefs() {
   prefs.putUChar("nightEnd", night_end_hour);
   prefs.putUInt("brightness", brightness);
   prefs.putUChar("theme", theme_mode);
-  prefs.putUChar("scheme", color_scheme);
+  prefs.putUChar("colors", color_scheme);  // ny nøkkel i v10 (rekkefølgen endret; gamle «scheme» ignoreres)
 }
 
 static void load_prefs() {
@@ -607,7 +607,7 @@ static void load_prefs() {
   night_end_hour = prefs.getUChar("nightEnd", NIGHT_END_DEFAULT) % 24;
   brightness = constrain(prefs.getUInt("brightness", BRIGHTNESS_DEFAULT), BRIGHTNESS_MIN, 255);
   theme_mode = prefs.getUChar("theme", THEME_DEFAULT) % 3;
-  color_scheme = prefs.getUChar("scheme", 4) % SCHEME_COUNT;
+  color_scheme = prefs.getUChar("colors", 0) % SCHEME_COUNT;
   touch_x0 = prefs.getInt("calX0", TOUCH_X0_DEFAULT);
   touch_x1 = prefs.getInt("calX1", TOUCH_X1_DEFAULT);
   touch_y0 = prefs.getInt("calY0", TOUCH_Y0_DEFAULT);
