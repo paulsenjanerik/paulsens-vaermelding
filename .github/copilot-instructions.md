@@ -1,4 +1,4 @@
-# Instruksjoner for AI-assistenter: Paulsens værmelding
+# Instruksjoner for AI-assistenter: Været (repo: paulsens-vaermelding)
 
 Værstasjon for ESP32 «Cheap Yellow Display» (CYD, 240x320 ILI9341 + XPT2046-berøring), gitt bort som julegave.
 Enhetene står hos andre uten vedlikehold. **Robusthet og enkelhet går foran nye funksjoner.**

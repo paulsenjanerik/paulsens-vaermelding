@@ -1,4 +1,4 @@
-# Paulsens værmelding – brukerveiledning
+# Været – brukerveiledning
 
 God jul! Værstasjonen viser været fra yr der du bor, og passer på seg selv. Du trenger bare å koble den
 til strøm og Wi-Fi én gang.
@@ -7,7 +7,7 @@ til strøm og Wi-Fi én gang.
 
 1. Koble værstasjonen til en USB-lader (en vanlig mobillader holder).
 2. Skjermen viser **«Koble til Wi-Fi»**. Ta fram mobilen:
-   1. Gå til Wi-Fi-innstillingene og velg nettet **Paulsens vaermelding**.
+   1. Gå til Wi-Fi-innstillingene og velg nettet **Vaeret**.
    2. Det åpner seg en side (gjør det ikke: åpne nettleseren og gå til **192.168.4.1**).
    3. Trykk på hjemmenettet ditt, skriv passordet og lagre.
 3. Etter noen sekunder kommer været. Trykk på skjermen → **Endre sted** og søk etter stedet ditt.

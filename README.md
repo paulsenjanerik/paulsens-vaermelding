@@ -1,4 +1,4 @@
-# Paulsens værmelding
+# Været
 
 En liten værstasjon med berøringsskjerm, laget som julegave til familien (jul 2026).
 Den viser været fra **yr / MET Norway** for der du bor, og oppdaterer seg selv over nett.

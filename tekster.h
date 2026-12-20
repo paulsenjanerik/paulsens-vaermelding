@@ -5,8 +5,8 @@
 // NB: Fontene inneholder bare ASCII, Latin-1 (°æøåÆØÅ «» osv.) og tankestrek.
 // Kjør verktoy/extract_unicode_chars.py på denne fila og paulsens_vaermelding.ino hvis du legger til nye spesialtegn.
 
-#define APP_NAME "Paulsens værmelding"
-#define CAPTIVE_SSID "Paulsens vaermelding"  // Wi-Fi-nettet ved oppsett (bare ASCII: æ vises feil på noen telefoner)
+#define APP_NAME "Været"
+#define CAPTIVE_SSID "Vaeret"  // Wi-Fi-nettet ved oppsett (bare ASCII: æ vises feil på noen telefoner)
 
 #define TXT_TEMP_PLACEHOLDER   "--°"
 #define TXT_FEELS_LIKE         "Føles som"
@@ -68,7 +68,7 @@
 // «Om» (trykk på «Laget av Jan Erik» i innstillinger)
 #define TXT_ABOUT_TITLE        "Om"
 #define TXT_ABOUT_FMT \
-  "Paulsens værmelding v%d\n\n" \
+  APP_NAME " v%d\n\n" \
   "Wi-Fi: %s\n" \
   "Signal: %s (%d dBm)\n" \
   "IP-adresse: %s\n" \

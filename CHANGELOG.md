@@ -2,6 +2,10 @@
 
 Versjonsnummeret er `FW_VERSION` i `paulsens_vaermelding.ino` og taggen på GitHub (`vN`).
 
+## v13 – 20.12.2026
+- Nytt, generisk navn: **Været** (Wi-Fi-oppsettet heter «Vaeret», enheten heter `vaeret` i ruteren).
+  Repoet og oppdateringsadressen er uendret.
+
 ## v12 – 20.12.2026 (leveringsversjon)
 - **Sikkerhetsnett for oppdateringer:** en ny versjon er på prøve til den har nådd GitHub. Krasjer den eller
   starter den på nytt før det, går enheten automatisk tilbake til forrige versjon, og den mislykkede versjonen

@@ -31,7 +31,7 @@ static void dev_poll();
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 12
+#define FW_VERSION 13
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
@@ -937,7 +937,7 @@ void setup() {
                 (int)esp_reset_reason());
 
   // Wi-Fi: portalen åpnes bare når det ikke går å koble til, og gir opp etter en stund
-  WiFi.setHostname("paulsens-vaermelding");
+  WiFi.setHostname("vaeret");
   WiFiManager wm;
   wm.setAPCallback(apModeCallback);
   wm.setConfigPortalTimeout(WIFI_PORTAL_TIMEOUT_S);
