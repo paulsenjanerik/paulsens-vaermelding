@@ -2,8 +2,8 @@
 #define TEKSTER_H
 
 // Alle tekster som vises på skjermen (kun norsk).
-// NB: Fontene inneholder bare ASCII + °æøåÆØÅ og noen få andre tegn.
-// Kjør extract_unicode_chars.py på denne fila og weather.ino hvis du legger til nye spesialtegn.
+// NB: Fontene inneholder bare ASCII, Latin-1 (°æøåÆØÅ «» osv.) og tankestrek.
+// Kjør verktoy/extract_unicode_chars.py på denne fila og paulsens_vaermelding.ino hvis du legger til nye spesialtegn.
 
 #define APP_NAME "Paulsens værmelding"
 #define CAPTIVE_SSID "Paulsens vaermelding"  // Wi-Fi-nettet ved oppsett (bare ASCII: æ vises feil på noen telefoner)
@@ -118,7 +118,7 @@
 #define TXT_CALIBRATE_DONE     "Kalibrering lagret"
 #define TXT_CALIBRATE_ABORTED  "Kalibrering avbrutt"
 
-// Easter egg: trykk helt nede til høyre viser en tilfeldig xkcd-stripe
+// Easter egg: hold fingeren på værskjermen i 3 sekunder for en tilfeldig xkcd-stripe
 #define TXT_XKCD_LOADING       "> henter xkcd_"
 #define TXT_XKCD_FAILED        "Fant ingen tegneserie nå.\nPrøv igjen senere."
 #define TXT_XKCD_BACK          "Trykk for å gå tilbake"

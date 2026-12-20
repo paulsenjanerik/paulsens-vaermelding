@@ -16,18 +16,31 @@
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_jpg_decode.h"  // JPEG-dekoder fra ESP32-kjernen (esp32-camera), brukes til xkcd
+#include "esp_ota_ops.h"
 #include "tekster.h"
 #include "ota_sertifikater.h"
+#include "ota_rotbundle.h"
+#ifdef DEV_TOOLS  // testbygg med skjermbilder over seriell (se nederst i fila)
+#include "display/lv_display_private.h"
+static void dev_install(lv_display_t *disp);
+static bool dev_touch_read(lv_indev_data_t *data);
+static void dev_poll();
+#endif
 
 // ---------- Versjon og oppdatering over nett (OTA) ----------
 // Øk FW_VERSION før hver publisering (publiser.ps1 leser tallet herfra).
 // Enhetene sjekker version.txt i siste GitHub-release og installerer firmware.bin hvis tallet er høyere.
 // NB: Krever partisjonsoppsettet «Minimal SPIFFS» (min_spiffs), som har plass til to programmer.
-#define FW_VERSION 11
+#define FW_VERSION 12
 #define OTA_BASE_URL "https://github.com/paulsenjanerik/paulsens-vaermelding/releases/latest/download/"
 #define OTA_CHECK_HOUR 3              // daglig sjekk etter ny versjon (lokal tid)
 #define OTA_BOOT_CHECK_MS 120000UL    // og én gang 2 min etter oppstart
 #define OTA_INTERVAL_MS (3UL * 3600UL * 1000UL)  // og deretter hver 3. time
+#define OTA_BOOT_CHECK_MAX_MS 600000UL  // boot-sjekken venter på første værmelding, men aldri lenger enn 10 min
+#define OTA_BAD_RETRY_S (7L * 86400L)   // en versjon som ble rullet tilbake, prøves igjen først etter en uke
+// Sikkerhetsnett: en ny versjon må bevise at den kan nå GitHub (sjekke etter oppdateringer) før den
+// godkjennes. Krasjer den eller starter på nytt før det, går ESP32 automatisk tilbake til forrige versjon.
+#define SETTINGS_TIMEOUT_MS 180000UL    // innstillinger lukkes av seg selv etter 3 min uten trykk
 #define DAILY_RESTART_HOUR 4          // stille omstart hver natt for å holde enheten frisk
 #define DAILY_RESTART_MIN_UPTIME_MS (6UL * 3600UL * 1000UL)
 #define WDT_TIMEOUT_S 120             // vakthund: starter på nytt hvis programmet henger lenger enn dette
@@ -188,10 +201,12 @@ static const Palette PAL_GRUVBOX_DARK = {  // Gruvbox
   0xfb4934, 0x83a598, 0xfe8019, 0xd3869b,
   { 0xfabd2f, 0xebdbb2, 0xbdae93, 0x83a598, 0x8ec07c, 0xfbf1c7, 0xd3869b },
 };
+// Lys Gruvbox, tilpasset skjermen: den trekker lyse og dempede farger mot blågrått, så her brukes
+// mørkere og mer mettede farger og varmere bakgrunn. Boksen er bare et hint mørkere enn bakgrunnen (sand ble brunskitten, blå for sterk).
 static const Palette PAL_GRUVBOX_LIGHT = {
-  false, 0xfbf1c7, 0xf2e5bc, 0x427b58, 0x8f3f71, 0xaf3a03, 0x3c3836, 0x504945, 0x665c54, 0xd5c4a1, 0x427b58,
-  0x9d0006, 0x076678, 0xb57614, 0x8f3f71,
-  { 0xb57614, 0x504945, 0x665c54, 0x076678, 0x427b58, 0x458588, 0x8f3f71 },
+  false, 0xfff6e0, 0xf7ecd6, 0x0a5fa8, 0xc2185b, 0xd65d0e, 0x1d2021, 0x3c3836, 0x665c54, 0xc9b88f, 0x076678,
+  0xcc241d, 0x0a5fa8, 0xd65d0e, 0x7b2fa8,
+  { 0xf0a000, 0x665c54, 0x5b7f86, 0x1f6fb5, 0x3d8f5a, 0x458588, 0xc2185b },
 };
 static const Palette PAL_SOLAR_DARK = {  // Solarized
   true, 0x002b36, 0x073642, 0x2aa198, 0xd33682, 0xb58900, 0xeee8d5, 0x93a1a1, 0x657b83, 0x0f4a59, 0x268bd2,
@@ -366,6 +381,10 @@ static char pending_query[64] = "";   // nytt søk skrevet mens forrige pågikk
 static int32_t ota_checked_day = -1;  // dagnummer for siste nattlige sjekk
 static bool ota_boot_checked = false;
 static uint32_t ota_last_check_ms = 0;
+static bool ota_pending_verify = false;  // denne versjonen er ny og ikke godkjent ennå (se ota_boot_bookkeeping)
+static int ota_bad_version = 0;          // versjon som ble rullet tilbake (hoppes over en stund)
+static int32_t ota_bad_at = 0;           // når den ble rullet tilbake (UTC, 0 = ukjent)
+static volatile bool ota_force_bundle = false;  // bare for testing: bruk sertifikatlista i stedet for de faste røttene
 
 // Farevarsel fra MET (MetAlerts) for stedet: det alvorligste som gjelder nå eller innen et døgn
 struct AlertInfo {
@@ -644,8 +663,14 @@ static void update_clock(lv_timer_t *timer) {
   update_status();
   render_alert();
   if (millis() - ticker_ms >= TICKER_MS) update_ticker(true);
+  // Innstillinger som er glemt åpne, lukkes (ellers venter omstart etter oppdatering og nattlig omstart for alltid)
+  if (settings_win && lv_display_get_inactive_time(NULL) > SETTINGS_TIMEOUT_MS) close_settings();
   if (!time_is_valid()) return;
   update_night_clock();
+  if (ota_bad_version && !ota_bad_at) {  // tilbakerullingen skjedde før klokka var kjent: tidsstempel nå
+    ota_bad_at = (int32_t)time(nullptr);
+    prefs.putInt("otaBadAt", ota_bad_at);
+  }
 
   time_t now = time(nullptr);
   struct tm lt;
@@ -662,7 +687,8 @@ static void update_clock(lv_timer_t *timer) {
   if (lt.tm_hour == OTA_CHECK_HOUR && ota_checked_day != today && request_ota()) ota_checked_day = today;
 
   // Stille omstart hver natt (ikke mens noen bruker skjermen, og ikke rett etter oppstart)
-  if (lt.tm_hour == DAILY_RESTART_HOUR && millis() > DAILY_RESTART_MIN_UPTIME_MS && !ota_in_flight &&
+  // (heller ikke mens en ny versjon venter på godkjenning: omstart da ville rullet den tilbake)
+  if (lt.tm_hour == DAILY_RESTART_HOUR && millis() > DAILY_RESTART_MIN_UPTIME_MS && !ota_in_flight && !ota_pending_verify &&
       !temp_screen_wakeup_active && !settings_win && !calibrating && !xkcd_showing) {
     quiet_restart("daglig omstart");
   }
@@ -771,6 +797,9 @@ void handle_temp_screen_wakeup_timeout(lv_timer_t *timer) {
 
 // ---------- Berøring ----------
 void touchscreen_read(lv_indev_t *indev, lv_indev_data_t *data) {
+#ifdef DEV_TOOLS
+  if (dev_touch_read(data)) return;
+#endif
   if (calibrating || xkcd_showing || !(touchscreen.tirqTouched() && touchscreen.touched())) {
     data->state = LV_INDEV_STATE_RELEASED;
     return;
@@ -883,13 +912,19 @@ void setup() {
   touchscreen.begin(touchscreenSPI);
   touchscreen.setRotation(0);
 
-  lv_tft_espi_create(SCREEN_WIDTH, SCREEN_HEIGHT, draw_buf, sizeof(draw_buf));
+  lv_display_t *disp = lv_tft_espi_create(SCREEN_WIDTH, SCREEN_HEIGHT, draw_buf, sizeof(draw_buf));
+#ifdef DEV_TOOLS
+  dev_install(disp);
+#else
+  (void)disp;
+#endif
   lv_indev_t *indev = lv_indev_create();
   lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(indev, touchscreen_read);
 
   load_prefs();
-  pal = (theme_mode == THEME_LIGHT) ? SCHEMES[color_scheme].light : SCHEMES[color_scheme].dark;  // Auto avgjøres når klokka er kjent
+  ota_boot_bookkeeping();
+  pal =(theme_mode == THEME_LIGHT) ? SCHEMES[color_scheme].light : SCHEMES[color_scheme].dark;  // Auto avgjøres når klokka er kjent
   apply_lvgl_theme();
 
   // Stille omstart (daglig/oppdatering): mørk skjerm til klokka er kjent, ingen oppsettside
@@ -954,6 +989,9 @@ void setup() {
 
 void loop() {
   feed_wdt();
+#ifdef DEV_TOOLS
+  dev_poll();
+#endif
   lv_timer_handler();
   process_net_results();
 
@@ -971,7 +1009,9 @@ void loop() {
     force_fetch = false;
     fetch_weather();
   }
-  if (!ota_boot_checked && millis() > OTA_BOOT_CHECK_MS && step_count > 0) {
+  // Boot-sjekk: etter første værmelding (så den kommer først), men uansett etter 10 min, så enhetene
+  // kan oppdateres selv om værtjenestene skulle slutte å virke
+  if (!ota_boot_checked && millis() > OTA_BOOT_CHECK_MS && (step_count > 0 || millis() > OTA_BOOT_CHECK_MAX_MS)) {
     ota_boot_checked = request_ota();
     ota_last_check_ms = millis();
   } else if (ota_boot_checked && !settings_win && millis() - ota_last_check_ms > OTA_INTERVAL_MS && request_ota()) {
@@ -1548,38 +1588,60 @@ static JobResult fetch_nowcast(double lat, double lon, Nowcast &out) {
 // ---------- Oppdatering over nett (kjøres i nettverksoppgaven) ----------
 // GitHub sender videre til release-assets.githubusercontent.com; begge sjekkes mot rotsertifikatene i
 // ota_sertifikater.h, så ingen kan lure inn falsk programvare. Update sjekker i tillegg bildets SHA-256.
-static bool ota_get(HTTPClient &http, WiFiClientSecure &client, const char *url) {
-  client.setCACert(OTA_ROOT_CAS);
+// Feiler TLS-sjekken (f.eks. fordi GitHub har byttet sertifikatleverandør om noen år), prøves det på nytt
+// med hele Mozilla-lista over rotsertifikater (ota_rotbundle.h), så oppdateringene ikke stopper opp.
+static bool ota_get_once(HTTPClient &http, WiFiClientSecure &client, const char *url, bool bundle, int &code) {
+  if (bundle) client.setCACertBundle(OTA_ROOT_BUNDLE);
+  else client.setCACert(OTA_ROOT_CAS);
   http.useHTTP10(true);
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.setUserAgent(APP_USER_AGENT);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  code = -1;
   if (!http.begin(client, url)) return false;
-  int code = http.GET();
+  code = http.GET();
   if (code == HTTP_CODE_OK) return true;
-  Serial.printf("OTA: HTTP %d (%s)\n", code, url);
+  Serial.printf("OTA: HTTP %d (%s, %s)\n", code, url, bundle ? "sertifikatliste" : "faste røtter");
   http.end();
   return false;
 }
 
-static JobResult job_ota() {
+// Kalleren lager http/client på nytt for andre forsøk, derfor to par
+static bool ota_get(HTTPClient &http, WiFiClientSecure &client, HTTPClient &http2, WiFiClientSecure &client2,
+                    const char *url, HTTPClient *&used) {
+  int code;
+  used = &http;
+  if (!ota_force_bundle && ota_get_once(http, client, url, false, code)) return true;
+  if (!ota_force_bundle && code > 0) return false;  // serveren svarte (f.eks. 404): ikke et sertifikatproblem
+  esp_task_wdt_reset();
+  used = &http2;
+  return ota_get_once(http2, client2, url, true, code);
+}
+
+static JobResult job_ota(int &remote) {
+  remote = 0;
   if (WiFi.status() != WL_CONNECTED) return JR_FAILED;
 
-  int remote = 0;
   {
-    WiFiClientSecure client;
-    HTTPClient http;
-    if (!ota_get(http, client, OTA_BASE_URL "version.txt")) return JR_FAILED;
-    remote = http.getString().toInt();
-    http.end();
+    WiFiClientSecure client, client2;
+    HTTPClient http, http2, *h;
+    if (!ota_get(http, client, http2, client2, OTA_BASE_URL "version.txt", h)) return JR_FAILED;
+    remote = h->getString().toInt();
+    h->end();
   }
+  if (remote <= 0) return JR_FAILED;  // ikke et versjonsnummer: noe er galt med releasen
   Serial.printf("OTA: denne versjonen v%d, nyeste v%d\n", FW_VERSION, remote);
   if (remote <= FW_VERSION) return JR_UNCHANGED;
+  if (remote == ota_bad_version && (!ota_bad_at || !time_is_valid() || time(nullptr) - ota_bad_at < OTA_BAD_RETRY_S)) {
+    Serial.printf("OTA: v%d ble rullet tilbake tidligere, venter med å prøve igjen\n", remote);
+    return JR_UNCHANGED;
+  }
   esp_task_wdt_reset();
 
-  WiFiClientSecure client;
-  HTTPClient http;
-  if (!ota_get(http, client, OTA_BASE_URL "firmware.bin")) return JR_FAILED;
+  WiFiClientSecure client_a, client_b;
+  HTTPClient http_a, http_b, *hp;
+  if (!ota_get(http_a, client_a, http_b, client_b, OTA_BASE_URL "firmware.bin", hp)) return JR_FAILED;
+  HTTPClient &http = *hp;
   int size = http.getSize();
   if (size <= 0 || !Update.begin(size, U_FLASH)) {
     Serial.printf("OTA: kan ikke starte (%d byte): %s\n", size, Update.errorString());
@@ -1638,7 +1700,7 @@ static void net_task(void *) {
         r.res = r.count > 0 ? JR_NEW : JR_FAILED;
         break;
       case JOB_OTA:
-        r.res = job_ota();
+        r.res = job_ota(r.count);  // count = nyeste versjon på GitHub
         break;
       case JOB_ALERTS:
         r.res = WiFi.status() == WL_CONNECTED && fetch_alerts(job.lat, job.lon, alert_new) ? JR_NEW : JR_FAILED;
@@ -1751,6 +1813,41 @@ static void update_ticker(bool advance);
 
 static bool restart_pending = false;
 
+// ---------- Sikkerhetsnett for oppdateringer (tilbakerulling) ----------
+// Arduino-kjernen godkjenner ellers hver nye versjon med en gang den starter. Her venter vi til den har
+// nådd GitHub; krasjer den eller starter den på nytt før det, starter ESP32 forrige versjon i stedet.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static void ota_mark_valid() {
+  if (!ota_pending_verify) return;
+  if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+    ota_pending_verify = false;
+    prefs.remove("otaTry");
+    Serial.printf("OTA: v%d er godkjent\n", FW_VERSION);
+  }
+}
+
+// Kalles ved oppstart: finn ut om vi er en ny versjon som venter på godkjenning, eller om forrige
+// forsøk på å oppdatere ble rullet tilbake (da huskes versjonen, så den ikke lastes ned igjen med en gang).
+static void ota_boot_bookkeeping() {
+  esp_ota_img_states_t st;
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  ota_pending_verify = running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+  int tried = prefs.getInt("otaTry", 0);
+  if (tried > FW_VERSION) {
+    Serial.printf("OTA: v%d virket ikke og ble rullet tilbake til v%d\n", tried, FW_VERSION);
+    prefs.putInt("otaBad", tried);
+    prefs.putInt("otaBadAt", time_is_valid() ? (int32_t)time(nullptr) : 0);
+    prefs.remove("otaTry");
+  } else if (tried && !ota_pending_verify) {
+    prefs.remove("otaTry");  // installert med kabel e.l.
+  }
+  ota_bad_version = prefs.getInt("otaBad", 0);
+  ota_bad_at = prefs.getInt("otaBadAt", 0);
+  Serial.printf("OTA: kjører fra %s\n", running ? running->label : "?");
+  if (ota_pending_verify) Serial.printf("OTA: v%d er ny og venter på godkjenning\n", FW_VERSION);
+}
+
 static void process_net_results() {
   NetResult r;
   while (xQueueReceive(result_q, &r, 0) == pdTRUE) {
@@ -1774,7 +1871,12 @@ static void process_net_results() {
         break;
       case JOB_OTA:
         ota_in_flight = false;
-        if (r.res == JR_NEW) restart_pending = true;
+        // Sjekken nådde GitHub: denne versjonen kan altså oppdatere seg selv, og godkjennes
+        if (r.res != JR_FAILED) ota_mark_valid();
+        if (r.res == JR_NEW) {
+          prefs.putInt("otaTry", r.count);  // så neste oppstart ser om den nye versjonen ble rullet tilbake
+          restart_pending = true;
+        }
         break;
       case JOB_ALERTS:
         alerts_in_flight = false;
@@ -2206,6 +2308,30 @@ void populate_results_dropdown() {
   set_save_button_enabled(place_count > 0);
 }
 
+// Norsk tastatur til stedssøket (æ, ø, å). Knappene «ABC», «abc» og «1#» bytter modus
+// (LVGL kjenner dem igjen på teksten). Tallmodus bruker LVGL sitt eget oppsett.
+#define KB_KEY(w) ((lv_buttonmatrix_ctrl_t)(LV_BUTTONMATRIX_CTRL_POPOVER | (w)))
+#define KB_FN(w) ((lv_buttonmatrix_ctrl_t)(LV_KEYBOARD_CTRL_BUTTON_FLAGS | (w)))
+#define KB_CHK(w) ((lv_buttonmatrix_ctrl_t)(LV_BUTTONMATRIX_CTRL_CHECKED | (w)))
+static const char *const KB_MAP_LOWER[] = {
+  "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "å", "\n",
+  "a", "s", "d", "f", "g", "h", "j", "k", "l", "ø", "æ", "\n",
+  "ABC", "z", "x", "c", "v", "b", "n", "m", "-", LV_SYMBOL_BACKSPACE, "\n",
+  "1#", LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""
+};
+static const char *const KB_MAP_UPPER[] = {
+  "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "Å", "\n",
+  "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ø", "Æ", "\n",
+  "abc", "Z", "X", "C", "V", "B", "N", "M", "-", LV_SYMBOL_BACKSPACE, "\n",
+  "1#", LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""
+};
+static const lv_buttonmatrix_ctrl_t KB_CTRL[] = {
+  KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+  KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1), KB_KEY(1),
+  KB_FN(3), KB_KEY(2), KB_KEY(2), KB_KEY(2), KB_KEY(2), KB_KEY(2), KB_KEY(2), KB_KEY(2), KB_KEY(2), KB_CHK(3),
+  KB_FN(2), KB_FN(2), KB_CHK(2), (lv_buttonmatrix_ctrl_t)6, KB_CHK(2), KB_FN(2)
+};
+
 static void hide_keyboard() {
   if (!kb) return;
   lv_keyboard_set_textarea(kb, nullptr);
@@ -2218,14 +2344,11 @@ static void close_location_dialog() {
   location_win = nullptr;
 }
 
-static void location_save_event_cb(lv_event_t *e) {
-  uint16_t idx = lv_dropdown_get_selected(results_dd);
-  if (idx >= place_count) return;
-  const Place &p = places[idx];
-
-  snprintf(latitude, sizeof(latitude), "%.4f", p.lat);
-  snprintf(longitude, sizeof(longitude), "%.4f", p.lon);
-  location = p.label;
+// Lagrer et nytt sted og henter vær for det
+static void apply_location(const char *label, double lat, double lon) {
+  snprintf(latitude, sizeof(latitude), "%.4f", lat);
+  snprintf(longitude, sizeof(longitude), "%.4f", lon);
+  location = label;
   prefs.putString("latitude", latitude);
   prefs.putString("longitude", longitude);
   prefs.putString("location", location);
@@ -2249,6 +2372,12 @@ static void location_save_event_cb(lv_event_t *e) {
   next_alerts_ms = next_nowcast_ms = millis();
   render_alert();
   force_fetch = true;
+}
+
+static void location_save_event_cb(lv_event_t *e) {
+  uint16_t idx = lv_dropdown_get_selected(results_dd);
+  if (idx >= place_count) return;
+  apply_location(places[idx].label, places[idx].lat, places[idx].lon);
   close_location_dialog();
 }
 
@@ -2331,8 +2460,19 @@ void create_location_dialog() {
 }
 
 // ---------- Innstillinger ----------
+// Meldingsboks åpnet fra innstillinger («Om» / «Nullstill Wi-Fi»); lukkes sammen med dem
+static lv_obj_t *open_mbox = nullptr;
+static void track_mbox(lv_obj_t *mbox) {
+  if (open_mbox) lv_obj_del(open_mbox);
+  open_mbox = mbox;
+  lv_obj_add_event_cb(mbox, [](lv_event_t *e) {
+    if (lv_event_get_target(e) == open_mbox) open_mbox = nullptr;
+  }, LV_EVENT_DELETE, NULL);
+}
+
 static void close_settings() {
   save_prefs();
+  if (open_mbox) lv_obj_del(open_mbox);
   hide_keyboard();
   if (location_win) close_location_dialog();
   if (settings_win) lv_obj_del(settings_win);
@@ -2355,6 +2495,7 @@ static void reset_confirm_no_cb(lv_event_t *e) {
 
 static void reset_wifi_event_handler(lv_event_t *e) {
   lv_obj_t *mbox = lv_msgbox_create(lv_scr_act());
+  track_mbox(mbox);
   lv_obj_t *title = lv_msgbox_add_title(mbox, TXT_RESET);
   lv_obj_set_style_margin_left(title, 10, 0);
   lv_obj_set_style_text_font(title, FONT_16, 0);
@@ -2404,6 +2545,7 @@ static void about_event_cb(lv_event_t *e) {
            last, (unsigned)(ESP.getFreeHeap() / 1024));
 
   lv_obj_t *mbox = lv_msgbox_create(lv_scr_act());
+  track_mbox(mbox);
   lv_obj_t *title = lv_msgbox_add_title(mbox, TXT_ABOUT_TITLE);
   lv_obj_set_style_margin_left(title, 10, 0);
   lv_obj_set_style_text_font(title, FONT_16, 0);
@@ -2582,7 +2724,10 @@ void create_settings_window() {
   // Skjult tastatur for stedssøk (gjenbrukes)
   if (!kb) {
     kb = lv_keyboard_create(lv_scr_act());
+    lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_LOWER, KB_MAP_LOWER, KB_CTRL);
+    lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_UPPER, KB_MAP_UPPER, KB_CTRL);
     lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_obj_set_style_text_font(kb, FONT_14, LV_PART_ITEMS);  // har æøå, og symbolene via reservefonten
     lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(kb, kb_event_cb, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(kb, kb_event_cb, LV_EVENT_CANCEL, NULL);
@@ -2784,8 +2929,11 @@ static uint8_t *xkcd_get_jpg(const String &img, size_t &out_len) {
     if (code == HTTP_CODE_OK) {
       int size = http.getSize();  // -1 hvis ukjent
       size_t cap = size > 0 ? (size_t)size : XKCD_MAX_JPG;
-      // La det være igjen minne til TLS og LVGL
-      if (cap <= XKCD_MAX_JPG && cap + 30000 < ESP.getMaxAllocHeap()) buf = (uint8_t *)malloc(cap);
+      // Forbindelsen er allerede åpnet, så bufferen trenger bare plass i én blokk, og det må være
+      // minst 40 KB ledig igjen totalt (til LVGL og resten). Å kreve 30 KB ekstra i samme blokk
+      // var for strengt: største blokk er ofte rundt 49 KB selv med 150 KB ledig.
+      if (cap <= XKCD_MAX_JPG && cap + 4096 < ESP.getMaxAllocHeap() && ESP.getFreeHeap() > cap + 40000)
+        buf = (uint8_t *)malloc(cap);
       if (buf) {
         WiFiClient *s = http.getStreamPtr();
         uint32_t last = millis();
@@ -3015,3 +3163,137 @@ void run_xkcd() {
   xkcd_showing = false;
   xkcd_log_heap("etter");
 }
+
+// ---------- Utviklerverktøy (bare i testbygg) ----------
+// Kompileres bare med -DDEV_TOOLS (se verktoy/skjermbilde.py), aldri i releasene. Kommandoer over seriell:
+//   S            skjermbilde: hele skjermen sendes som rå RGB565 («SKJERM x y b h» + data, så «SKJERM SLUTT»)
+//   T x y        trykk på (x, y) i 120 ms           L x y        langt trykk (1 s)
+//   P lat lon navn   bytt sted                     M n          modus 0 mørk / 1 lys / 2 auto
+//   C n          fargetema (indeks i SCHEMES)       N / n        vis / skjul nattklokka
+//   A n          falskt farevarsel nivå n (0 = fjern)   O        sjekk OTA nå   B   OTA med sertifikatlista
+//   H            minnestatus
+//   X            test av tilbakerulling: kopier programmet til den andre plassen og start den som «ny versjon»
+//   K            krasj med vilje (for å teste at en ny versjon på prøve rulles tilbake)
+#ifdef DEV_TOOLS
+static void dev_fake_update() {
+  const esp_partition_t *run = esp_ota_get_running_partition();
+  const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+  esp_ota_handle_t h;
+  if (!run || !next || esp_ota_begin(next, OTA_SIZE_UNKNOWN, &h) != ESP_OK) {
+    Serial.println("X: kunne ikke starte");
+    return;
+  }
+  static uint8_t buf[4096];
+  for (uint32_t off = 0; off < run->size; off += sizeof(buf)) {
+    feed_wdt();
+    esp_partition_read(run, off, buf, sizeof(buf));
+    if (esp_ota_write(h, buf, sizeof(buf)) != ESP_OK) {
+      Serial.println("X: skrivefeil");
+      return;
+    }
+  }
+  if (esp_ota_end(h) != ESP_OK || esp_ota_set_boot_partition(next) != ESP_OK) {
+    Serial.println("X: kunne ikke fullføre");
+    return;
+  }
+  prefs.putInt("otaTry", FW_VERSION);
+  Serial.printf("X: kopiert %s -> %s, starter på nytt\n", run->label, next->label);
+  quiet_restart("test av tilbakerulling");
+}
+
+static lv_display_flush_cb_t dev_orig_flush = nullptr;
+static volatile bool dev_capturing = false;
+static int dev_tx = 0, dev_ty = 0;
+static uint32_t dev_touch_until = 0;
+
+static void dev_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
+  if (dev_capturing) {
+    uint32_t w = a->x2 - a->x1 + 1, h = a->y2 - a->y1 + 1;
+    Serial.printf("\nSKJERM %d %d %u %u\n", (int)a->x1, (int)a->y1, (unsigned)w, (unsigned)h);
+    Serial.write(px, w * h * 2);
+  }
+  dev_orig_flush(d, a, px);
+}
+
+static void dev_install(lv_display_t *disp) {
+  dev_orig_flush = disp->flush_cb;
+  lv_display_set_flush_cb(disp, dev_flush);
+}
+
+static bool dev_touch_read(lv_indev_data_t *data) {
+  if ((int32_t)(millis() - dev_touch_until) >= 0) return false;
+  data->state = LV_INDEV_STATE_PRESSED;
+  data->point.x = dev_tx;
+  data->point.y = dev_ty;
+  return true;
+}
+
+static void dev_screenshot() {
+  // Nettverksoppgaven skal ikke skrive til seriellporten midt i bildet
+  while (xSemaphoreTake(net_mutex, pdMS_TO_TICKS(200)) != pdTRUE) feed_wdt();
+  Serial.flush();
+  dev_capturing = true;
+  lv_obj_invalidate(lv_screen_active());
+  lv_obj_invalidate(lv_layer_top());
+  lv_refr_now(NULL);
+  dev_capturing = false;
+  Serial.print("\nSKJERM SLUTT\n");
+  Serial.flush();
+  xSemaphoreGive(net_mutex);
+}
+
+static void dev_poll() {
+  static char line[96];
+  static int len = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c != '\n' && c != '\r') {
+      if (len < (int)sizeof(line) - 1) line[len++] = c;
+      continue;
+    }
+    if (!len) continue;
+    line[len] = 0;
+    len = 0;
+    char cmd = line[0];
+    const char *arg = line + 1;
+    while (*arg == ' ') arg++;
+    switch (cmd) {
+      case 'S': dev_screenshot(); break;
+      case 'T': case 'L':
+        if (sscanf(arg, "%d %d", &dev_tx, &dev_ty) == 2) dev_touch_until = millis() + (cmd == 'L' ? 1000 : 120);
+        break;
+      case 'P': {
+        double la, lo;
+        int n = 0;
+        if (sscanf(arg, "%lf %lf %n", &la, &lo, &n) >= 2 && n > 0) apply_location(arg + n, la, lo);
+        break;
+      }
+      case 'M': theme_mode = atoi(arg) % 3; save_prefs(); update_theme(); break;
+      case 'C': color_scheme = atoi(arg) % SCHEME_COUNT; save_prefs(); update_theme(); break;
+      case 'N': show_night_clock(true); break;
+      case 'n': show_night_clock(false); break;
+      case 'A': {
+        int lv = atoi(arg) & 3;
+        alert = {};
+        if (lv) {
+          alert.level = lv;
+          strlcpy(alert.name, "Kraftige vindkast", sizeof(alert.name));
+          alert.start = time(nullptr) - 60;
+          alert.end = time(nullptr) + 3600;
+        }
+        render_alert();
+        break;
+      }
+      case 'O': ota_force_bundle = false; request_ota(); break;
+      case 'B': ota_force_bundle = true; request_ota(); break;
+      case 'X': dev_fake_update(); break;
+      case 'K': Serial.println("K: krasjer med vilje"); Serial.flush(); abort(); break;
+      case 'H':
+        Serial.printf("Minne: ledig %u, største blokk %u, laveste %u\n", (unsigned)ESP.getFreeHeap(),
+                      (unsigned)ESP.getMaxAllocHeap(), (unsigned)ESP.getMinFreeHeap());
+        break;
+    }
+    Serial.printf("OK %c\n", cmd);
+  }
+}
+#endif

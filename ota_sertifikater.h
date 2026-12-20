@@ -1,5 +1,5 @@
-// Generert av lag_ota_sertifikater.py – ikke rediger for hånd.
-// Rotsertifikater for oppdatering over nett fra GitHub.
+// Generert av verktoy/lag_ota_sertifikater.py – ikke rediger for hånd.
+// Faste rotsertifikater for oppdatering over nett fra GitHub (prøves først).
 #pragma once
 
 static const char OTA_ROOT_CAS[] =
